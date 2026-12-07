@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .tile { fill: #171717 } .bar { fill: #fafafa } .best { fill: #338ced }
+    @media (prefers-color-scheme: dark) { .tile { fill: #e5e5e5 } .bar { fill: #171717 } .best { fill: #257de0 } }
+  </style>
+  <rect class="tile" width="32" height="32" rx="8"/>
+  <rect class="bar" x="7.5" y="13" width="4.5" height="9" rx="2.25"/>
+  <rect class="best" x="13.75" y="7" width="4.5" height="15" rx="2.25"/>
+  <rect class="bar" x="20" y="10.5" width="4.5" height="11.5" rx="2.25"/>
+  <rect class="bar" x="6" y="24" width="20" height="2" rx="1" opacity=".55"/>
+</svg>

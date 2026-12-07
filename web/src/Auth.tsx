@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 
+import { Logo } from '@/components/logo'
 import { api, type Bootstrap, type User } from './api'
 
 export function Auth({ boot, onSignedIn }: { boot: Bootstrap; onSignedIn: (u: User) => void }) {
@@ -34,6 +35,7 @@ export function Auth({ boot, onSignedIn }: { boot: Bootstrap; onSignedIn: (u: Us
       <Card className="w-full max-w-sm">
         <form onSubmit={submit} className="contents">
           <CardHeader>
+            <Logo className="mb-1 size-10" />
             <CardTitle className="text-lg">lm-ground</CardTitle>
             <CardDescription>
               {!boot.has_users

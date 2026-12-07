@@ -42,6 +42,7 @@ import {
   SidebarMenuItem,
   SidebarProvider,
 } from '@/components/ui/sidebar'
+import { Logo } from '@/components/logo'
 import { attempt } from '@/lib/app'
 import { cache } from '@/lib/cache'
 
@@ -196,7 +197,9 @@ export function App() {
     <SidebarProvider>
       <Sidebar>
         <SidebarHeader>
-          <div className="px-2 pt-1 text-base font-semibold">lm-ground</div>
+          <a href="#" className="w-fit rounded-lg px-1 pt-1" title="lm-ground">
+            <Logo />
+          </a>
           <Button onClick={() => void newConversation()}>
             <PlusIcon /> 新對話
           </Button>
