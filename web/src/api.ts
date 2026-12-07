@@ -1,0 +1,307 @@
+export interface User {
+  id: number
+  username: string
+  is_admin: boolean
+}
+
+export interface Bootstrap {
+  user: User | null
+  allow_signup: boolean
+  has_users: boolean
+  /** The server records every LLM request for admins (LMG_REQUEST_LOG). */
+  request_log: boolean
+  /** Site-wide defaults (admin-set over built-in); every field is set. */
+  site_prefs: Required<{ [K in keyof Prefs]: NonNullable<Prefs[K]> }>
+  /** The signed-in user's own overrides; a missing/null field follows the site default. */
+  prefs: Prefs
+}
+
+/** Display preferences, layered: built-in default < site default < personal override. */
+export interface Prefs {
+  /** Root font size in px. */
+  font_size?: number | null
+}
+
+export interface Endpoint {
+  id: number
+  owner_id: number
+  owner: string
+  name: string
+  base_url: string
+  has_key: boolean
+  shared: boolean
+}
+
+/** A reusable persona: a named system prompt a conversation can start from. */
+export interface Soul {
+  id: number
+  owner_id: number
+  owner: string
+  name: string
+  prompt: string
+  shared: boolean
+}
+
+/** A tool the server can run for a model. `kind` is what it does; `provider` is which service does it. */
+export interface Tool {
+  id: number
+  owner_id: number
+  owner: string
+  name: string
+  kind: 'web_search'
+  provider: 'deepseek' | 'searxng'
+  base_url: string
+  has_key: boolean
+  /** Results returned per search. */
+  count: number
+  shared: boolean
+}
+
+export interface SearchResult {
+  title: string
+  url: string
+  snippet: string
+  site?: string
+  date?: string
+}
+
+/** One tool invocation made while producing an answer. */
+export interface ToolCall {
+  id: string
+  name: string
+  query: string
+  status: 'running' | 'done' | 'error'
+  results?: SearchResult[]
+  error?: string
+  ms?: number
+}
+
+export interface ConvSummary {
+  /** Public ULID. */
+  id: string
+  owner_id: number
+  owner: string
+  title: string
+  shared: boolean
+  updated_at: number
+  /** The server is generating an answer in this conversation right now. */
+  running: boolean
+  /** Pinned / archived by the signed-in user; personal, even for shared conversations. */
+  pinned: boolean
+  archived: boolean
+}
+
+export interface Params {
+  temperature?: number | null
+  top_p?: number | null
+  max_tokens?: number | null
+}
+
+export interface Conversation {
+  /** Public ULID. */
+  id: string
+  owner_id: number
+  owner: string
+  title: string
+  system_prompt: string
+  params: Params
+  shared: boolean
+  updated_at: number
+  /** Ids of the tools the models may call in this conversation. */
+  tool_ids: number[]
+}
+
+/** One column of a conversation: an endpoint + model that answers every turn. */
+export interface Target {
+  id: number
+  endpoint_id: number | null
+  endpoint_name: string
+  model: string
+  usable: boolean
+}
+
+export interface Meta {
+  endpoint?: string
+  model?: string
+  total_ms?: number
+  ttft_ms?: number
+  chunks?: number
+  status?: number
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+  finish_reason?: string
+  aborted?: boolean
+  error?: string
+  /** Id of the admin request-log entry, present when request logging is on. */
+  log_id?: number
+  tool_calls?: ToolCall[]
+  /** Time spent running tools; not generation time. */
+  tool_ms?: number
+}
+
+export interface Message {
+  id: number
+  target_id: number | null
+  turn: number
+  role: 'user' | 'assistant'
+  content: string
+  reasoning: string
+  images: string[]
+  meta: Meta
+  created_at: number
+  /** An older answer that was regenerated; kept as history. */
+  superseded?: boolean
+  /** Client-only: this answer is still streaming. */
+  live?: boolean
+}
+
+export interface ConvDetail {
+  conversation: Conversation
+  targets: Target[]
+  messages: Message[]
+  /** Answers the server is still generating; attach to them to follow along. */
+  running: { target_id: number; turn: number }[]
+}
+
+/** One generation (answer) with its timing, as returned by /api/stats. */
+export interface StatRecord {
+  id: number
+  conversation_id: string
+  title: string
+  owner_id: number
+  owner: string
+  shared: boolean
+  turn: number
+  superseded: boolean
+  created_at: number
+  endpoint: string
+  model: string
+  ttft_ms: number | null
+  total_ms: number | null
+  tool_ms: number
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  error: string
+  aborted: boolean
+}
+
+/** One request sent to an LLM server, from the admin request log. Bodies are only present on the detail call. */
+export interface RequestLog {
+  id: number
+  created_at: number
+  user_id: number
+  username: string
+  conversation_id: string
+  endpoint: string
+  url: string
+  model: string
+  status: number
+  duration_ms: number
+  truncated: boolean
+  error: string
+  aborted: boolean
+  request_body?: string
+  response_headers?: Record<string, string[]>
+  response_body?: string
+}
+
+export type StreamEvent =
+  /** Everything produced before this client started watching. Always the first event. */
+  | { type: 'snapshot'; content: string; reasoning: string; tools: ToolCall[] }
+  | { type: 'content' | 'reasoning'; text: string }
+  | { type: 'tool'; call: ToolCall }
+  /** Attach only: the answer is not being generated any more; reload the conversation to get it. */
+  | { type: 'gone' }
+  | { type: 'done'; message: Message }
+  | { type: 'error'; error: string }
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function handle<T>(res: Response): Promise<T> {
+  let data: unknown = null
+  try {
+    data = await res.json()
+  } catch {
+    // non-JSON body; fall through with null
+  }
+  if (!res.ok) {
+    if (res.status === 401) window.dispatchEvent(new Event('lmg:unauthorized'))
+    const msg = (data as { error?: string } | null)?.error ?? `HTTP ${res.status}`
+    throw new ApiError(res.status, msg)
+  }
+  return data as T
+}
+
+export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  return handle<T>(res)
+}
+
+export async function uploadImage(file: Blob): Promise<string> {
+  const res = await fetch('/api/images', {
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  })
+  return (await handle<{ id: string }>(res)).id
+}
+
+/**
+ * Watches one target's answer for one turn; resolves when the stream ends. With attach=false it first
+ * starts the generation. The answer is produced by the server either way: aborting the signal, or
+ * losing the connection, only stops watching.
+ */
+export async function streamGenerate(
+  convId: string,
+  targetId: number,
+  turn: number,
+  attach: boolean,
+  signal: AbortSignal,
+  onEvent: (ev: StreamEvent) => void,
+): Promise<void> {
+  const url = `/api/conversations/${convId}/generate`
+  const res = attach
+    ? await fetch(`${url}?target_id=${targetId}&turn=${turn}`, { signal })
+    : await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_id: targetId, turn }),
+        signal,
+      })
+  if (!res.ok || !res.body) {
+    await handle(res)
+    throw new ApiError(res.status, '伺服器沒有回傳串流')
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    let i: number
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i)
+      buf = buf.slice(i + 2)
+      for (const line of block.split('\n')) {
+        if (!line.startsWith('data:')) continue
+        let ev: StreamEvent
+        try {
+          ev = JSON.parse(line.slice(5)) as StreamEvent
+        } catch {
+          continue
+        }
+        onEvent(ev)
+      }
+    }
+  }
+}
