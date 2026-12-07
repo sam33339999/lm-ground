@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,60 @@ func TestSecrets(t *testing.T) {
 	}
 	if a.keyHint(sealed) != "sk-1*********************mnop" || b.keyHint(sealed) != undecryptable {
 		t.Fatal("bad key hint")
+	}
+}
+
+func TestRekeyAndAdmin(t *testing.T) {
+	db, err := OpenDB(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	oldKey, newKey := PassphraseKey("old"), PassphraseKey("new")
+	seal, _ := newSealer(oldKey)
+	for _, name := range []string{"a", "b"} {
+		if _, err := db.Exec(`INSERT INTO users(username, pw_hash, is_admin, created_at) VALUES(?, 'x', ?, 0)`, name, name == "a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO endpoints(owner_id, name, base_url, api_key, created_at) VALUES(1, 'e', 'http://x', ?, 0)`, seal.seal("sk-secret")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Rekey(db, newKey, oldKey); err == nil {
+		t.Fatal("rekey with the wrong old key succeeded")
+	}
+	if n, err := Rekey(db, oldKey, newKey); err != nil || n != 1 {
+		t.Fatalf("rekey: n=%d err=%v", n, err)
+	}
+	var stored string
+	db.QueryRow(`SELECT api_key FROM endpoints`).Scan(&stored)
+	fresh, _ := newSealer(newKey)
+	if got, err := fresh.open(stored); err != nil || got != "sk-secret" {
+		t.Fatalf("after rekey: %q %v", got, err)
+	}
+	if keys, _ := StoredKeys(db, oldKey); len(keys) != 1 || keys[0].State != "broken" {
+		t.Fatalf("old key should no longer open it: %+v", keys)
+	}
+
+	if err := SetAdmin(db, "a", false); err == nil {
+		t.Fatal("demoted the only admin")
+	}
+	if err := SetAdmin(db, "b", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetAdmin(db, "a", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResetPassword(db, "nobody", "secret1"); err != ErrNoUser {
+		t.Fatalf("want ErrNoUser, got %v", err)
+	}
+	if err := ResetPassword(db, "a", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	var hash string
+	db.QueryRow(`SELECT pw_hash FROM users WHERE username = 'a'`).Scan(&hash)
+	if !checkPassword(hash, "secret1") {
+		t.Fatal("new password does not verify")
 	}
 }

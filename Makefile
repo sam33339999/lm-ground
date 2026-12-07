@@ -13,7 +13,7 @@ run: build
 # Development: run these two in separate terminals, then open http://localhost:5173
 dev-server:
 	mkdir -p web/dist && touch web/dist/.keep
-	go run . -addr 127.0.0.1:8600
+	go run . serve --addr 127.0.0.1:8600
 dev-web:
 	cd web && pnpm dev
 

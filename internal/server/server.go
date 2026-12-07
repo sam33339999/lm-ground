@@ -57,6 +57,7 @@ func New(db *sql.DB, dataDir string, static fs.FS, cfg Config) (*Server, error) 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /healthz", s.public(s.healthz))
 	mux.HandleFunc("GET /api/bootstrap", s.public(s.bootstrap))
 	mux.HandleFunc("POST /api/auth/register", s.public(s.register))
 	mux.HandleFunc("POST /api/auth/login", s.public(s.login))

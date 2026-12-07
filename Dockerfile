@@ -20,4 +20,5 @@ COPY --from=build /lm-ground /usr/local/bin/lm-ground
 ENV LMG_DATA=/data LMG_ADDR=:8600
 VOLUME /data
 EXPOSE 8600
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["lm-ground", "health"]
 ENTRYPOINT ["lm-ground"]

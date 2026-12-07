@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -27,12 +28,12 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// loadDotEnv reads KEY=VALUE lines from a .env file in the working directory, if there is one.
+// loadDotEnv reads KEY=VALUE lines from an env file.
 // Variables already set in the real environment win.
-func loadDotEnv(path string) {
+func loadDotEnv(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return
+		return err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -50,6 +51,7 @@ func loadDotEnv(path string) {
 			os.Setenv(key, value)
 		}
 	}
+	return sc.Err()
 }
 
 func envBool(key string) bool {
@@ -61,10 +63,52 @@ func envBool(key string) bool {
 }
 
 func main() {
-	loadDotEnv(".env")
-	addr := flag.String("addr", envOr("LMG_ADDR", ":8600"), "listen address (env LMG_ADDR)")
-	dataDir := flag.String("data", envOr("LMG_DATA", "./data"), "data directory for the database and images (env LMG_DATA)")
-	flag.Parse()
+	args := os.Args[1:]
+	cmd := "serve"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	case "serve":
+		serve(args)
+	case "generate":
+		generate(args)
+	case "user":
+		userCmd(args)
+	case "backup":
+		backup(args)
+	case "doctor":
+		doctor(args)
+	case "rekey":
+		rekey(args)
+	case "health":
+		health(args)
+	case "version":
+		fmt.Println(version())
+	case "help":
+		usage(os.Stdout)
+	default:
+		fmt.Fprintf(os.Stderr, "lm-ground: unknown command %q\n\n", cmd)
+		usage(os.Stderr)
+		os.Exit(2)
+	}
+}
+
+func serve(args []string) {
+	fs_ := flag.NewFlagSet("lm-ground serve", flag.ExitOnError)
+	env := envFlags(fs_)
+	addrFlag := fs_.String("addr", "", "listen address (env LMG_ADDR, default :8600)")
+	if rest := parseArgs(fs_, args); len(rest) > 0 {
+		log.Fatalf("serve: unexpected argument %q", rest[0])
+	}
+	dataDirValue := env.load()
+	dataDir, addr := &dataDirValue, addrFlag
+	if *addr == "" {
+		*addr = envOr("LMG_ADDR", ":8600")
+	}
+	if env.file != "" {
+		log.Printf("using env file %s", env.file)
+	}
 
 	if err := os.MkdirAll(filepath.Join(*dataDir, "images"), 0o700); err != nil {
 		log.Fatalf("create data dir: %v", err)

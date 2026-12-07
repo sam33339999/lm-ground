@@ -22,29 +22,51 @@ import (
 
 const sealedPrefix = "enc:v1:"
 
-// LoadSecretKey returns the 32-byte key used to encrypt stored API keys.
-// A non-empty passphrase (LMG_SECRET_KEY) takes precedence over the key file.
-func LoadSecretKey(dataDir, passphrase string) ([]byte, error) {
+// ReadSecretKey returns the 32-byte key used to encrypt stored API keys and where it came from.
+// A non-empty passphrase (LMG_SECRET_KEY) takes precedence over the key file. If there is neither,
+// the error is fs.ErrNotExist.
+func ReadSecretKey(dataDir, passphrase string) (key []byte, source string, err error) {
 	if passphrase != "" {
-		sum := sha256.Sum256([]byte(passphrase))
-		return sum[:], nil
+		return PassphraseKey(passphrase), "LMG_SECRET_KEY", nil
 	}
 	path := filepath.Join(dataDir, "secret.key")
-	if raw, err := os.ReadFile(path); err == nil {
-		key, err := hex.DecodeString(strings.TrimSpace(string(raw)))
-		if err != nil || len(key) != 32 {
-			return nil, fmt.Errorf("%s is not a valid key file", path)
-		}
-		return key, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, path, err
 	}
-	key := make([]byte, 32)
+	key, err = hex.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil || len(key) != 32 {
+		return nil, path, fmt.Errorf("%s is not a valid key file", path)
+	}
+	return key, path, nil
+}
+
+// PassphraseKey derives the encryption key from an LMG_SECRET_KEY value.
+func PassphraseKey(passphrase string) []byte {
+	sum := sha256.Sum256([]byte(passphrase))
+	return sum[:]
+}
+
+// WriteSecretKeyFile stores a key as dataDir/secret.key, replacing any existing one atomically.
+func WriteSecretKeyFile(dataDir string, key []byte) error {
+	path := filepath.Join(dataDir, "secret.key")
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(hex.EncodeToString(key)+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// LoadSecretKey is ReadSecretKey for the server: with no passphrase and no key file yet, it
+// creates the key file.
+func LoadSecretKey(dataDir, passphrase string) ([]byte, error) {
+	key, _, err := ReadSecretKey(dataDir, passphrase)
+	if !errors.Is(err, os.ErrNotExist) {
+		return key, err
+	}
+	key = make([]byte, 32)
 	rand.Read(key)
-	if err := os.WriteFile(path, []byte(hex.EncodeToString(key)+"\n"), 0o600); err != nil {
-		return nil, err
-	}
-	return key, nil
+	return key, WriteSecretKeyFile(dataDir, key)
 }
 
 type sealer struct{ aead cipher.AEAD }
