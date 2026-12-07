@@ -28,7 +28,8 @@ type Tool struct {
 	Provider string `json:"provider"`
 	BaseURL  string `json:"base_url"`
 	HasKey   bool   `json:"has_key"`
-	Count    int    `json:"count"` // results returned per search
+	KeyHint  string `json:"key_hint"` // the key with its middle masked
+	Count    int    `json:"count"`    // results returned per search
 	Shared   bool   `json:"shared"`
 
 	apiKey string
@@ -88,16 +89,19 @@ func (in *toolInput) validate(hasStoredKey bool) error {
 
 const toolCols = `t.id, t.owner_id, u.username, t.name, t.kind, t.provider, t.base_url, t.api_key, t.count, t.shared`
 
-func scanTool(sc interface{ Scan(...any) error }) (Tool, error) {
+func (s *Server) scanTool(sc interface{ Scan(...any) error }) (Tool, error) {
 	var t Tool
-	err := sc.Scan(&t.ID, &t.OwnerID, &t.Owner, &t.Name, &t.Kind, &t.Provider, &t.BaseURL, &t.apiKey, &t.Count, &t.Shared)
-	t.HasKey = t.apiKey != ""
+	var sealed string
+	err := sc.Scan(&t.ID, &t.OwnerID, &t.Owner, &t.Name, &t.Kind, &t.Provider, &t.BaseURL, &sealed, &t.Count, &t.Shared)
+	t.HasKey, t.KeyHint = sealed != "", s.secrets.keyHint(sealed)
+	// A key that cannot be decrypted is left empty; the search then fails with the provider's own error.
+	t.apiKey, _ = s.secrets.open(sealed)
 	return t, err
 }
 
 // usableTool returns a tool the user may use: their own or a shared one.
 func (s *Server) usableTool(ctx context.Context, id int64, u *User) (Tool, error) {
-	t, err := scanTool(s.db.QueryRowContext(ctx,
+	t, err := s.scanTool(s.db.QueryRowContext(ctx,
 		`SELECT `+toolCols+` FROM tools t JOIN users u ON u.id = t.owner_id
 		 WHERE t.id = ? AND (t.shared = 1 OR t.owner_id = ?)`, id, u.ID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -129,7 +133,7 @@ func (s *Server) listTools(w http.ResponseWriter, r *http.Request, u *User) erro
 	defer rows.Close()
 	out := []Tool{}
 	for rows.Next() {
-		t, err := scanTool(rows)
+		t, err := s.scanTool(rows)
 		if err != nil {
 			return err
 		}
@@ -156,7 +160,7 @@ func (s *Server) createTool(w http.ResponseWriter, r *http.Request, u *User) err
 	}
 	res, err := s.db.ExecContext(r.Context(),
 		`INSERT INTO tools(owner_id, name, kind, provider, base_url, api_key, count, shared, created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		u.ID, in.Name, kindWebSearch, in.Provider, in.BaseURL, key, in.Count, in.Shared, nowMs())
+		u.ID, in.Name, kindWebSearch, in.Provider, in.BaseURL, s.secrets.seal(key), in.Count, in.Shared, nowMs())
 	if err != nil {
 		return err
 	}
@@ -187,7 +191,7 @@ func (s *Server) updateTool(w http.ResponseWriter, r *http.Request, u *User) err
 	}
 	if _, err := s.db.ExecContext(r.Context(),
 		`UPDATE tools SET name = ?, provider = ?, base_url = ?, api_key = ?, count = ?, shared = ? WHERE id = ?`,
-		in.Name, in.Provider, in.BaseURL, key, in.Count, in.Shared, t.ID); err != nil {
+		in.Name, in.Provider, in.BaseURL, s.secrets.seal(key), in.Count, in.Shared, t.ID); err != nil {
 		return err
 	}
 	t, err = s.usableTool(r.Context(), t.ID, u)

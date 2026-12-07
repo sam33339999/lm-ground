@@ -47,6 +47,28 @@ CREATE TABLE IF NOT EXISTS souls(
   shared INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
+-- The prompt library: prompts worth keeping, and the answers different models gave to each.
+CREATE TABLE IF NOT EXISTS prompts(
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  shared INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prompt_outputs(
+  id INTEGER PRIMARY KEY,
+  prompt_id INTEGER NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  endpoint TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  reasoning TEXT NOT NULL DEFAULT '',
+  meta TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_prompt_outputs_prompt ON prompt_outputs(prompt_id);
 -- A tool the server can run for a model (currently: web search providers). The key never leaves the backend.
 CREATE TABLE IF NOT EXISTS tools(
   id INTEGER PRIMARY KEY,

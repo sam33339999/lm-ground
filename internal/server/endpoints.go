@@ -22,6 +22,7 @@ type Endpoint struct {
 	Name    string `json:"name"`
 	BaseURL string `json:"base_url"`
 	HasKey  bool   `json:"has_key"`
+	KeyHint string `json:"key_hint"` // the key with its middle masked, e.g. "sk-a****************9f2c"
 	Shared  bool   `json:"shared"`
 }
 
@@ -45,16 +46,18 @@ func (in *endpointInput) validate() error {
 	return nil
 }
 
-const endpointCols = `e.id, e.owner_id, u.username, e.name, e.base_url, e.api_key <> '', e.shared`
+const endpointCols = `e.id, e.owner_id, u.username, e.name, e.base_url, e.api_key, e.shared`
 
-func scanEndpoint(sc interface{ Scan(...any) error }) (Endpoint, error) {
+func (s *Server) scanEndpoint(sc interface{ Scan(...any) error }) (Endpoint, error) {
 	var e Endpoint
-	err := sc.Scan(&e.ID, &e.OwnerID, &e.Owner, &e.Name, &e.BaseURL, &e.HasKey, &e.Shared)
+	var sealed string
+	err := sc.Scan(&e.ID, &e.OwnerID, &e.Owner, &e.Name, &e.BaseURL, &sealed, &e.Shared)
+	e.HasKey, e.KeyHint = sealed != "", s.secrets.keyHint(sealed)
 	return e, err
 }
 
 func (s *Server) getEndpoint(ctx context.Context, id int64) (Endpoint, error) {
-	return scanEndpoint(s.db.QueryRowContext(ctx,
+	return s.scanEndpoint(s.db.QueryRowContext(ctx,
 		`SELECT `+endpointCols+` FROM endpoints e JOIN users u ON u.id = e.owner_id WHERE e.id = ?`, id))
 }
 
@@ -69,7 +72,7 @@ func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request, u *User) 
 	defer rows.Close()
 	out := []Endpoint{}
 	for rows.Next() {
-		e, err := scanEndpoint(rows)
+		e, err := s.scanEndpoint(rows)
 		if err != nil {
 			return err
 		}
@@ -96,7 +99,7 @@ func (s *Server) createEndpoint(w http.ResponseWriter, r *http.Request, u *User)
 	}
 	res, err := s.db.ExecContext(r.Context(),
 		`INSERT INTO endpoints(owner_id, name, base_url, api_key, shared, created_at) VALUES(?,?,?,?,?,?)`,
-		u.ID, in.Name, in.BaseURL, key, in.Shared, nowMs())
+		u.ID, in.Name, in.BaseURL, s.secrets.seal(key), in.Shared, nowMs())
 	if err != nil {
 		return err
 	}
@@ -146,7 +149,7 @@ func (s *Server) updateEndpoint(w http.ResponseWriter, r *http.Request, u *User)
 	}
 	if in.APIKey != nil {
 		if _, err := s.db.ExecContext(r.Context(),
-			`UPDATE endpoints SET api_key = ? WHERE id = ?`, strings.TrimSpace(*in.APIKey), e.ID); err != nil {
+			`UPDATE endpoints SET api_key = ? WHERE id = ?`, s.secrets.seal(strings.TrimSpace(*in.APIKey)), e.ID); err != nil {
 			return err
 		}
 	}
@@ -188,6 +191,9 @@ func (s *Server) usableEndpoint(ctx context.Context, id int64, u *User) (*upstre
 	}
 	if err != nil {
 		return nil, err
+	}
+	if up.APIKey, err = s.secrets.open(up.APIKey); err != nil {
+		return nil, errf(http.StatusInternalServerError, "端點「%s」的 API Key 無法解密（伺服器的加密金鑰是否變更？），請重新輸入", up.Name)
 	}
 	return &up, nil
 }

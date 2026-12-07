@@ -284,7 +284,10 @@ function EndpointsTab({ me, endpoints, onChanged }: { me: User; endpoints: Endpo
             return (
               <TableRow key={ep.id}>
                 <TableCell className="font-medium">{ep.name}</TableCell>
-                <TableCell className="font-mono text-xs break-all whitespace-normal">{ep.base_url}</TableCell>
+                <TableCell className="font-mono text-xs break-all whitespace-normal">
+                  {ep.base_url}
+                  {ep.has_key && <div className="text-muted-foreground">Key：{ep.key_hint}</div>}
+                </TableCell>
                 <TableCell>
                   <Badge variant={ep.shared ? 'secondary' : 'outline'}>{ep.shared ? `共用（${ep.owner}）` : '私人'}</Badge>
                 </TableCell>
@@ -341,7 +344,7 @@ function EndpointsTab({ me, endpoints, onChanged }: { me: User; endpoints: Endpo
                 placeholder={form.id != null ? '留空表示不變更' : '選填'}
                 autoComplete="off"
               />
-              <FieldDescription>只存在伺服器端，不會回傳到瀏覽器。</FieldDescription>
+              <FieldDescription>加密後存在伺服器端，不會回傳到瀏覽器；儲存後只顯示頭尾幾碼。</FieldDescription>
             </Field>
             <Field orientation="horizontal">
               <Checkbox id="ep-shared" checked={form.shared} onCheckedChange={(v) => setForm({ ...form, shared: v === true })} />
@@ -587,7 +590,10 @@ function ToolsTab({ me, tools, onChanged }: { me: User; tools: Tool[]; onChanged
             return (
               <TableRow key={tool.id}>
                 <TableCell className="font-medium">{tool.name}</TableCell>
-                <TableCell>{providers[tool.provider]?.label ?? tool.provider}</TableCell>
+                <TableCell>
+                  {providers[tool.provider]?.label ?? tool.provider}
+                  {tool.has_key && <div className="font-mono text-xs break-all whitespace-normal text-muted-foreground">Key：{tool.key_hint}</div>}
+                </TableCell>
                 <TableCell>
                   <Badge variant={tool.shared ? 'secondary' : 'outline'}>{tool.shared ? `共用（${tool.owner}）` : '私人'}</Badge>
                 </TableCell>
@@ -661,7 +667,7 @@ function ToolsTab({ me, tools, onChanged }: { me: User; tools: Tool[]; onChanged
                 placeholder={form.id != null ? '留空表示不變更' : form.provider === 'searxng' ? '選填' : '必填'}
                 autoComplete="off"
               />
-              <FieldDescription>只存在伺服器端，不會回傳到瀏覽器。</FieldDescription>
+              <FieldDescription>加密後存在伺服器端，不會回傳到瀏覽器；儲存後只顯示頭尾幾碼。</FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="tool-count">每次搜尋交給模型的結果數</FieldLabel>

@@ -22,6 +22,8 @@ type Config struct {
 	RequestLog bool
 	// RequestLogDays is how long request log entries are kept.
 	RequestLogDays int
+	// SecretKey (32 bytes) encrypts the API keys stored for endpoints and tools; see LoadSecretKey.
+	SecretKey []byte
 }
 
 type Server struct {
@@ -31,17 +33,25 @@ type Server struct {
 	cfg     Config
 	client  *http.Client // for requests to LLM servers and tool providers
 	jobs    jobRegistry  // answers being generated
+	secrets *sealer      // encrypts stored API keys
 }
 
-func New(db *sql.DB, dataDir string, static fs.FS, cfg Config) *Server {
+func New(db *sql.DB, dataDir string, static fs.FS, cfg Config) (*Server, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 	// Generous: a server may need to load the model before it sends headers.
 	tr.ResponseHeaderTimeout = 10 * time.Minute
-	s := &Server{db: db, dataDir: dataDir, static: static, cfg: cfg, client: &http.Client{Transport: tr}}
+	secrets, err := newSealer(cfg.SecretKey)
+	if err != nil {
+		return nil, fmt.Errorf("secret key: %w", err)
+	}
+	s := &Server{db: db, dataDir: dataDir, static: static, cfg: cfg, client: &http.Client{Transport: tr}, secrets: secrets}
+	if err := s.migrateSecrets(); err != nil {
+		return nil, fmt.Errorf("encrypt stored API keys: %w", err)
+	}
 	s.gcImages()
 	go s.pruneRequestLogs()
-	return s
+	return s, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -71,6 +81,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/souls", s.authed(s.createSoul))
 	mux.HandleFunc("PUT /api/souls/{id}", s.authed(s.updateSoul))
 	mux.HandleFunc("DELETE /api/souls/{id}", s.authed(s.deleteSoul))
+
+	mux.HandleFunc("GET /api/prompts", s.authed(s.listPrompts))
+	mux.HandleFunc("POST /api/prompts", s.authed(s.createPrompt))
+	mux.HandleFunc("GET /api/prompts/{id}", s.authed(s.getPrompt))
+	mux.HandleFunc("PUT /api/prompts/{id}", s.authed(s.updatePrompt))
+	mux.HandleFunc("DELETE /api/prompts/{id}", s.authed(s.deletePrompt))
+	mux.HandleFunc("DELETE /api/prompts/{id}/outputs/{oid}", s.authed(s.deletePromptOutput))
 
 	mux.HandleFunc("GET /api/tools", s.authed(s.listTools))
 	mux.HandleFunc("POST /api/tools", s.authed(s.createTool))

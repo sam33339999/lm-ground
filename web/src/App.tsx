@@ -1,4 +1,5 @@
 import {
+  BookmarkIcon,
   ChevronsUpDownIcon,
   CircleUserIcon,
   GaugeIcon,
@@ -46,18 +47,21 @@ import { cache } from '@/lib/cache'
 
 import { api, type Bootstrap, type ConvDetail, type ConvSummary, type Endpoint, type Soul, type Tool } from './api'
 import { Auth } from './Auth'
-import { Chat, lastTargets, lastTools } from './Chat'
+import { Chat, lastTargets, lastTools, setDraft } from './Chat'
 import { ConversationList } from './ConversationList'
+import { Prompts } from './Prompts'
 import { Requests } from './Requests'
 import { Settings } from './Settings'
 import { Stats } from './Stats'
 
 // The current view lives in the URL hash (#/c/12, #/stats) so a shared conversation can be linked to.
-type Route = { view: 'home' } | { view: 'conv'; id: string } | { view: 'stats' } | { view: 'requests'; id: number | null }
+type Route = { view: 'home' } | { view: 'conv'; id: string } | { view: 'stats' } | { view: 'prompts'; id: number | null } | { view: 'requests'; id: number | null }
 
 function readRoute(): Route {
   const m = location.hash.match(/^#\/c\/([0-9A-Za-z]{26})$/)
   if (m) return { view: 'conv', id: m[1].toUpperCase() }
+  const prompt = location.hash.match(/^#\/prompts(?:\/(\d+))?$/)
+  if (prompt) return { view: 'prompts', id: prompt[1] ? Number(prompt[1]) : null }
   const req = location.hash.match(/^#\/requests(?:\/(\d+))?$/)
   if (req) return { view: 'requests', id: req[1] ? Number(req[1]) : null }
   return location.hash === '#/stats' ? { view: 'stats' } : { view: 'home' }
@@ -165,9 +169,11 @@ export function App() {
   if (!boot) return null
   if (!me) return <Auth boot={boot} onSignedIn={loadBoot} />
 
-  async function newConversation() {
+  /** Opens a new conversation, optionally with text already in its input box. */
+  async function newConversation(draft?: string) {
     const d = await attempt(() => api<ConvDetail>('POST', '/api/conversations', { targets: lastTargets(), tool_ids: lastTools() }))
     if (d) {
+      if (draft) setDraft(d.conversation.id, draft)
       await refreshConvs()
       open(d.conversation.id)
     }
@@ -199,6 +205,12 @@ export function App() {
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton isActive={route.view === 'prompts'} onClick={() => go('#/prompts')}>
+                    <BookmarkIcon />
+                    <span>提示詞庫</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
                 <SidebarMenuItem>
                   <SidebarMenuButton isActive={route.view === 'stats'} onClick={() => go('#/stats')}>
                     <GaugeIcon />
@@ -273,6 +285,8 @@ export function App() {
       <SidebarInset className="h-svh min-w-0 overflow-hidden">
         {route.view === 'requests' && requestLog ? (
           <Requests openId={route.id} onSelect={(id) => go(id == null ? '#/requests' : `#/requests/${id}`)} />
+        ) : route.view === 'prompts' ? (
+          <Prompts me={me} openId={route.id} onSelect={(id) => go(id == null ? '#/prompts' : `#/prompts/${id}`)} onUse={(content) => void newConversation(content)} />
         ) : route.view === 'stats' ? (
           <Stats me={me} onOpen={open} />
         ) : currentId == null ? (

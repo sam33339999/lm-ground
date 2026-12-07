@@ -92,7 +92,13 @@ func main() {
 		log.Printf("request log ENABLED: admins can read every request and response (kept %d days; 0 = forever)", cfg.RequestLogDays)
 	}
 
-	srv := server.New(db, *dataDir, dist, cfg)
+	if cfg.SecretKey, err = server.LoadSecretKey(*dataDir, os.Getenv("LMG_SECRET_KEY")); err != nil {
+		log.Fatalf("secret key: %v", err)
+	}
+	srv, err := server.New(db, *dataDir, dist, cfg)
+	if err != nil {
+		log.Fatalf("start: %v", err)
+	}
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),

@@ -29,6 +29,8 @@ export interface Endpoint {
   name: string
   base_url: string
   has_key: boolean
+  /** The stored key with its middle masked; the key itself never leaves the server. */
+  key_hint: string
   shared: boolean
 }
 
@@ -52,9 +54,35 @@ export interface Tool {
   provider: 'deepseek' | 'searxng'
   base_url: string
   has_key: boolean
+  key_hint: string
   /** Results returned per search. */
   count: number
   shared: boolean
+}
+
+/** A saved prompt and, on the detail call, the answers different models gave to it. */
+export interface Prompt {
+  id: number
+  owner_id: number
+  owner: string
+  title: string
+  content: string
+  note: string
+  shared: boolean
+  created_at: number
+  updated_at: number
+  output_count: number
+  outputs?: PromptOutput[]
+}
+
+export interface PromptOutput {
+  id: number
+  model: string
+  endpoint: string
+  content: string
+  reasoning: string
+  meta: Meta
+  created_at: number
 }
 
 export interface SearchResult {
