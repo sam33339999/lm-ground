@@ -27,7 +27,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { attempt, IconButton, notify, useConfirm } from '@/lib/app'
 
-import { api, type Bootstrap, type Endpoint, type Prefs, type SearchResult, type Soul, type Tool, type User } from './api'
+import { api, type Bootstrap, type EffortFormat, type Endpoint, type Prefs, type SearchResult, type Soul, type Tool, type User } from './api'
 
 interface EndpointForm {
   id: number | null
@@ -35,9 +35,10 @@ interface EndpointForm {
   base_url: string
   api_key: string
   shared: boolean
+  effort_format: EffortFormat
 }
 
-const emptyForm: EndpointForm = { id: null, name: '', base_url: '', api_key: '', shared: true }
+const emptyForm: EndpointForm = { id: null, name: '', base_url: '', api_key: '', shared: true, effort_format: 'reasoning_effort' }
 
 const fontSizes = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24]
 
@@ -229,6 +230,7 @@ function EndpointsTab({ me, endpoints, onChanged }: { me: User; endpoints: Endpo
       name: form.name,
       base_url: form.base_url,
       shared: form.shared,
+      effort_format: form.effort_format,
       // When editing, an empty key field means "keep the stored key".
       api_key: form.id != null && form.api_key === '' ? undefined : form.api_key,
     }
@@ -299,7 +301,7 @@ function EndpointsTab({ me, endpoints, onChanged }: { me: User; endpoints: Endpo
                     <>
                       <IconButton
                         label={`編輯 ${ep.name}`}
-                        onClick={() => setForm({ id: ep.id, name: ep.name, base_url: ep.base_url, api_key: '', shared: ep.shared })}
+                        onClick={() => setForm({ id: ep.id, name: ep.name, base_url: ep.base_url, api_key: '', shared: ep.shared, effort_format: ep.effort_format })}
                       >
                         <PencilIcon />
                       </IconButton>
@@ -345,6 +347,19 @@ function EndpointsTab({ me, endpoints, onChanged }: { me: User; endpoints: Endpo
                 autoComplete="off"
               />
               <FieldDescription>加密後存在伺服器端，不會回傳到瀏覽器；儲存後只顯示頭尾幾碼。</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="ep-effort-format">思考強度格式</FieldLabel>
+              <Select value={form.effort_format} onValueChange={(v) => setForm({ ...form, effort_format: v as EffortFormat })}>
+                <SelectTrigger id="ep-effort-format">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="reasoning_effort">reasoning_effort（OpenAI、Ollama、DeepSeek、vLLM）</SelectItem>
+                  <SelectItem value="reasoning">reasoning.effort（OpenRouter）</SelectItem>
+                </SelectContent>
+              </Select>
+              <FieldDescription>對話中為模型設定思考強度時，用哪個欄位送給這個端點。沒有設定思考強度時不會送出。</FieldDescription>
             </Field>
             <Field orientation="horizontal">
               <Checkbox id="ep-shared" checked={form.shared} onCheckedChange={(v) => setForm({ ...form, shared: v === true })} />

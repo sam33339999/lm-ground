@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS endpoints(
   base_url TEXT NOT NULL,
   api_key TEXT NOT NULL DEFAULT '',
   shared INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- How this server takes a reasoning effort: reasoning_effort (flat) | reasoning (an object with "effort").
+  effort_format TEXT NOT NULL DEFAULT 'reasoning_effort'
 );
 -- A soul is a reusable persona: a named system prompt a conversation can start from.
 CREATE TABLE IF NOT EXISTS souls(
@@ -110,7 +112,10 @@ CREATE TABLE IF NOT EXISTS targets(
   id INTEGER PRIMARY KEY,
   conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   endpoint_id INTEGER REFERENCES endpoints(id) ON DELETE SET NULL,
-  model TEXT NOT NULL
+  model TEXT NOT NULL,
+  -- How hard this column's model should think; both are empty when left to the server's default.
+  reasoning_effort TEXT NOT NULL DEFAULT '', -- sent as reasoning_effort, as is
+  thinking TEXT NOT NULL DEFAULT ''          -- on | off: sent as chat_template_kwargs.enable_thinking
 );
 -- User messages have target_id NULL; each assistant message belongs to one target.
 CREATE TABLE IF NOT EXISTS messages(
@@ -206,6 +211,24 @@ func migrate(db *sql.DB) error {
 	if !has {
 		if _, err := db.Exec(`ALTER TABLE conversations ADD COLUMN tool_ids TEXT NOT NULL DEFAULT '[]'`); err != nil {
 			return err
+		}
+	}
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('endpoints') WHERE name = 'effort_format')`).Scan(&has); err != nil {
+		return err
+	}
+	if !has {
+		if _, err := db.Exec(`ALTER TABLE endpoints ADD COLUMN effort_format TEXT NOT NULL DEFAULT 'reasoning_effort'`); err != nil {
+			return err
+		}
+	}
+	for _, col := range []string{"reasoning_effort", "thinking"} {
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('targets') WHERE name = ?)`, col).Scan(&has); err != nil {
+			return err
+		}
+		if !has {
+			if _, err := db.Exec(`ALTER TABLE targets ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
 		}
 	}
 	return migrateConversationUIDs(db)

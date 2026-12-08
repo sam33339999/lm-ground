@@ -15,6 +15,8 @@ export function metrics(m: Message): string {
   }
   if (x.tool_ms) parts.push(`工具 ${(x.tool_ms / 1000).toFixed(1)}s`)
   if (x.total_ms != null) parts.push(`${(x.total_ms / 1000).toFixed(1)}s`)
+  if (x.reasoning_effort) parts.push(`思考強度 ${x.reasoning_effort}`)
+  if (x.thinking) parts.push(x.thinking === 'on' ? '思考開' : '思考關')
   if (x.finish_reason && x.finish_reason !== 'stop') parts.push(`結束原因：${x.finish_reason}`)
   if (x.aborted) parts.push('已中止')
   return parts.join(' · ')

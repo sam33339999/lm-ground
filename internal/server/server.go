@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/conversations/{id}/title", s.authed(s.autoTitleConversation))
 	mux.HandleFunc("POST /api/conversations/{id}/fork", s.authed(s.forkConversation))
 	mux.HandleFunc("POST /api/conversations/{id}/targets", s.authed(s.addTarget))
+	mux.HandleFunc("PATCH /api/conversations/{id}/targets/{tid}", s.authed(s.updateTarget))
 	mux.HandleFunc("DELETE /api/conversations/{id}/targets/{tid}", s.authed(s.deleteTarget))
 	mux.HandleFunc("POST /api/conversations/{id}/messages", s.authed(s.postMessage))
 	mux.HandleFunc("POST /api/conversations/{id}/generate", s.authed(s.generate))

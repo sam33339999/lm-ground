@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -30,6 +31,48 @@ type Target struct {
 	EndpointName string `json:"endpoint_name"`
 	Model        string `json:"model"`
 	Usable       bool   `json:"usable"` // false if the endpoint is gone or private to someone else
+	thinkingOptions
+}
+
+// thinkingOptions is how hard one target's model should think. Servers disagree on the knob, so
+// there are two, and each is sent only when set.
+type thinkingOptions struct {
+	// ReasoningEffort is sent in the endpoint's effort format. The accepted values differ per server
+	// and model, so it is not checked against a list.
+	ReasoningEffort string `json:"reasoning_effort"`
+	// Thinking is "on" or "off", sent as chat_template_kwargs for the model's chat template (llama.cpp, vLLM).
+	Thinking string `json:"thinking"`
+}
+
+var reasoningEffortPattern = regexp.MustCompile(`^[a-z0-9_-]{0,32}$`)
+
+func (o *thinkingOptions) validate() error {
+	o.ReasoningEffort = strings.ToLower(strings.TrimSpace(o.ReasoningEffort))
+	if !reasoningEffortPattern.MatchString(o.ReasoningEffort) {
+		return errf(http.StatusBadRequest, "思考強度只能使用英數字、底線與連字號，最多 32 個字元")
+	}
+	if o.Thinking != "" && o.Thinking != "on" && o.Thinking != "off" {
+		return errf(http.StatusBadRequest, "思考開關只能是 on 或 off")
+	}
+	return nil
+}
+
+// apply adds the options that are set to a chat completion request, with the effort in the
+// endpoint's format.
+func (o thinkingOptions) apply(body map[string]any, effortFormat string) {
+	if o.ReasoningEffort != "" {
+		if effortFormat == effortObject {
+			body["reasoning"] = map[string]any{"effort": o.ReasoningEffort}
+		} else {
+			body["reasoning_effort"] = o.ReasoningEffort
+		}
+	}
+	if o.Thinking != "" {
+		// Chat templates name the switch differently (Qwen, Gemma: enable_thinking; Granite,
+		// DeepSeek-V3.1: thinking). A template reads the one it knows and ignores the other.
+		on := o.Thinking == "on"
+		body["chat_template_kwargs"] = map[string]any{"enable_thinking": on, "thinking": on}
+	}
 }
 
 type Message struct {
@@ -50,6 +93,7 @@ type Message struct {
 type targetInput struct {
 	EndpointID int64  `json:"endpoint_id"`
 	Model      string `json:"model"`
+	thinkingOptions
 }
 
 // loadConv returns a conversation the user can see (own or shared).
@@ -83,7 +127,7 @@ func (s *Server) convFromPath(r *http.Request, u *User, write bool) (*Conversati
 
 func (s *Server) loadTargets(ctx context.Context, convID int64, u *User) ([]Target, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT t.id, t.endpoint_id, COALESCE(e.name, ''), t.model,
+		`SELECT t.id, t.endpoint_id, COALESCE(e.name, ''), t.model, t.reasoning_effort, t.thinking,
 		        e.id IS NOT NULL AND (e.shared = 1 OR e.owner_id = ?)
 		 FROM targets t LEFT JOIN endpoints e ON e.id = t.endpoint_id
 		 WHERE t.conversation_id = ? ORDER BY t.id`, u.ID, convID)
@@ -94,7 +138,7 @@ func (s *Server) loadTargets(ctx context.Context, convID int64, u *User) ([]Targ
 	out := []Target{}
 	for rows.Next() {
 		var t Target
-		if err := rows.Scan(&t.ID, &t.EndpointID, &t.EndpointName, &t.Model, &t.Usable); err != nil {
+		if err := rows.Scan(&t.ID, &t.EndpointID, &t.EndpointName, &t.Model, &t.ReasoningEffort, &t.Thinking, &t.Usable); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -232,7 +276,7 @@ func (s *Server) createConversation(w http.ResponseWriter, r *http.Request, u *U
 	var usable []targetInput
 	for _, t := range in.Targets {
 		t.Model = strings.TrimSpace(t.Model)
-		if _, err := s.usableEndpoint(r.Context(), t.EndpointID, u); err == nil && t.Model != "" {
+		if _, err := s.usableEndpoint(r.Context(), t.EndpointID, u); err == nil && t.Model != "" && t.validate() == nil {
 			usable = append(usable, t)
 		}
 	}
@@ -252,7 +296,8 @@ func (s *Server) createConversation(w http.ResponseWriter, r *http.Request, u *U
 	id, _ := res.LastInsertId()
 	for _, t := range usable {
 		if _, err := tx.ExecContext(r.Context(),
-			`INSERT INTO targets(conversation_id, endpoint_id, model) VALUES(?,?,?)`, id, t.EndpointID, t.Model); err != nil {
+			`INSERT INTO targets(conversation_id, endpoint_id, model, reasoning_effort, thinking) VALUES(?,?,?,?,?)`,
+			id, t.EndpointID, t.Model, t.ReasoningEffort, t.Thinking); err != nil {
 			return err
 		}
 	}
@@ -401,7 +446,8 @@ func (s *Server) forkConversation(w http.ResponseWriter, r *http.Request, u *Use
 	targetMap := map[int64]int64{}
 	for _, t := range targets {
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO targets(conversation_id, endpoint_id, model) VALUES(?,?,?)`, newID, t.EndpointID, t.Model)
+			`INSERT INTO targets(conversation_id, endpoint_id, model, reasoning_effort, thinking) VALUES(?,?,?,?,?)`,
+			newID, t.EndpointID, t.Model, t.ReasoningEffort, t.Thinking)
 		if err != nil {
 			return err
 		}
@@ -449,6 +495,9 @@ func (s *Server) addTarget(w http.ResponseWriter, r *http.Request, u *User) erro
 	if in.Model == "" {
 		return errf(http.StatusBadRequest, "請選擇或輸入模型名稱")
 	}
+	if err := in.validate(); err != nil {
+		return err
+	}
 	up, err := s.usableEndpoint(r.Context(), in.EndpointID, u)
 	if err != nil {
 		return err
@@ -461,12 +510,44 @@ func (s *Server) addTarget(w http.ResponseWriter, r *http.Request, u *User) erro
 		return errf(http.StatusBadRequest, "一個對話最多 8 個模型")
 	}
 	res, err := s.db.ExecContext(r.Context(),
-		`INSERT INTO targets(conversation_id, endpoint_id, model) VALUES(?,?,?)`, c.ID, in.EndpointID, in.Model)
+		`INSERT INTO targets(conversation_id, endpoint_id, model, reasoning_effort, thinking) VALUES(?,?,?,?,?)`,
+		c.ID, in.EndpointID, in.Model, in.ReasoningEffort, in.Thinking)
 	if err != nil {
 		return err
 	}
 	id, _ := res.LastInsertId()
-	writeJSON(w, http.StatusOK, Target{ID: id, EndpointID: &in.EndpointID, EndpointName: up.Name, Model: in.Model, Usable: true})
+	writeJSON(w, http.StatusOK, Target{ID: id, EndpointID: &in.EndpointID, EndpointName: up.Name, Model: in.Model, Usable: true,
+		thinkingOptions: in.thinkingOptions})
+	return nil
+}
+
+// updateTarget changes how hard a target's model should think. It applies to answers generated from now on.
+func (s *Server) updateTarget(w http.ResponseWriter, r *http.Request, u *User) error {
+	c, err := s.convFromPath(r, u, true)
+	if err != nil {
+		return err
+	}
+	tid, err := pathID(r, "tid")
+	if err != nil {
+		return err
+	}
+	var in thinkingOptions
+	if err := readJSON(w, r, &in); err != nil {
+		return err
+	}
+	if err := in.validate(); err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(r.Context(),
+		`UPDATE targets SET reasoning_effort = ?, thinking = ? WHERE id = ? AND conversation_id = ?`,
+		in.ReasoningEffort, in.Thinking, tid, c.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errf(http.StatusNotFound, "找不到這個模型欄位")
+	}
+	writeJSON(w, http.StatusOK, in)
 	return nil
 }
 

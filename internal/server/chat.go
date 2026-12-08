@@ -151,8 +151,8 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, u *User) error
 	g := &generation{s: s, user: u, conv: c, targetID: in.TargetID, turn: in.Turn}
 	var endpointID sql.NullInt64
 	err = s.db.QueryRowContext(ctx,
-		`SELECT model, endpoint_id FROM targets WHERE id = ? AND conversation_id = ?`, in.TargetID, c.ID,
-	).Scan(&g.model, &endpointID)
+		`SELECT model, endpoint_id, reasoning_effort, thinking FROM targets WHERE id = ? AND conversation_id = ?`, in.TargetID, c.ID,
+	).Scan(&g.model, &endpointID, &g.thinking.ReasoningEffort, &g.thinking.Thinking)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errf(http.StatusNotFound, "找不到這個模型欄位")
 	}
@@ -207,6 +207,7 @@ type generation struct {
 	targetID int64
 	turn     int
 	model    string
+	thinking thinkingOptions
 	up       *upstream
 	tools    map[string]*Tool // enabled tools by kind
 	// The chat messages sent to the model, growing as tools are called; redacted is the same
@@ -329,6 +330,13 @@ func (g *generation) run(ctx context.Context) any {
 		"total_ms": time.Since(start).Milliseconds(),
 		"chunks":   chunks,
 	}
+	// What was asked for, so answers given at different settings can be told apart later.
+	if g.thinking.ReasoningEffort != "" {
+		meta["reasoning_effort"] = g.thinking.ReasoningEffort
+	}
+	if g.thinking.Thinking != "" {
+		meta["thinking"] = g.thinking.Thinking
+	}
 	if gotFirst {
 		meta["ttft_ms"] = ttft.Milliseconds()
 	}
@@ -388,6 +396,7 @@ func (g *generation) requestBody(withTools bool) (payload, logged []byte, err er
 			}
 		}
 	}
+	g.thinking.apply(body, g.up.EffortFormat)
 	if withTools {
 		var defs []any
 		if g.tools[kindWebSearch] != nil {

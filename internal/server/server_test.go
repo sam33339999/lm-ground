@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,5 +125,63 @@ func TestRekeyAndAdmin(t *testing.T) {
 	db.QueryRow(`SELECT pw_hash FROM users WHERE username = 'a'`).Scan(&hash)
 	if !checkPassword(hash, "secret1") {
 		t.Fatal("new password does not verify")
+	}
+}
+
+func TestThinkingOptions(t *testing.T) {
+	body := func(o thinkingOptions, format ...string) string {
+		g := &generation{model: "m", thinking: o, up: &upstream{EffortFormat: strings.Join(format, "")}, conv: &Conversation{Params: json.RawMessage(`{"temperature":0.5}`)}}
+		payload, _, err := g.requestBody(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(payload)
+	}
+	if got := body(thinkingOptions{}); strings.Contains(got, "reasoning_effort") || strings.Contains(got, "chat_template_kwargs") {
+		t.Errorf("unset options were sent: %s", got)
+	}
+	got := body(thinkingOptions{ReasoningEffort: "high", Thinking: "off"})
+	for _, want := range []string{`"reasoning_effort":"high"`, `"chat_template_kwargs":{"enable_thinking":false,"thinking":false}`, `"temperature":0.5`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("request body lacks %s: %s", want, got)
+		}
+	}
+	got = body(thinkingOptions{ReasoningEffort: "high"}, effortObject)
+	if !strings.Contains(got, `"reasoning":{"effort":"high"}`) || strings.Contains(got, "reasoning_effort") {
+		t.Errorf("object effort format: %s", got)
+	}
+
+	o := thinkingOptions{ReasoningEffort: " High ", Thinking: "on"}
+	if err := o.validate(); err != nil || o.ReasoningEffort != "high" {
+		t.Errorf("validate: %+v %v", o, err)
+	}
+	for _, bad := range []thinkingOptions{{ReasoningEffort: `a"b`}, {ReasoningEffort: strings.Repeat("a", 33)}, {Thinking: "maybe"}} {
+		if bad.validate() == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+
+	// A database from before these columns gains them on open.
+	path := filepath.Join(t.TempDir(), "t.db")
+	db, err := OpenDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, col := range []string{"targets.reasoning_effort", "targets.thinking", "endpoints.effort_format"} {
+		table, name, _ := strings.Cut(col, ".")
+		if _, err := db.Exec(`ALTER TABLE ` + table + ` DROP COLUMN ` + name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	if db, err = OpenDB(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`SELECT reasoning_effort, thinking FROM targets`); err != nil {
+		t.Errorf("columns were not migrated: %v", err)
+	}
+	if _, err := db.Exec(`SELECT effort_format FROM endpoints`); err != nil {
+		t.Errorf("column was not migrated: %v", err)
 	}
 }

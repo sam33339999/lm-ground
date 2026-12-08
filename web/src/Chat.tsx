@@ -1,6 +1,7 @@
 import {
   ArrowUpIcon,
   BookmarkPlusIcon,
+  BrainIcon,
   ChevronDownIcon,
   CircleAlertIcon,
   ClipboardCopyIcon,
@@ -54,6 +55,8 @@ import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
 import { Message as MessageRow, MessageContent } from '@/components/ui/message'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -81,6 +84,7 @@ import {
   type Message,
   type Params,
   type Target,
+  type ThinkingOptions,
   type Soul,
   type Tool,
   type ToolCall,
@@ -157,7 +161,7 @@ export function Chat(props: Props) {
     if (!mine) return
     const remembered = targets
       .filter((t) => t.usable && t.endpoint_id != null)
-      .map((t) => ({ endpoint_id: t.endpoint_id, model: t.model }))
+      .map((t) => ({ endpoint_id: t.endpoint_id, model: t.model, reasoning_effort: t.reasoning_effort ?? '', thinking: t.thinking ?? '' }))
     if (remembered.length > 0) localStorage.setItem(LAST_TARGETS_KEY, JSON.stringify(remembered))
   }, [mine, targets])
 
@@ -423,6 +427,11 @@ export function Chat(props: Props) {
     }
   }
 
+  async function setThinking(t: Target, options: ThinkingOptions) {
+    const saved = await attempt(() => api<ThinkingOptions>('PATCH', `/api/conversations/${convId}/targets/${t.id}`, options))
+    if (saved) setTargets((list) => list.map((x) => (x.id === t.id ? { ...x, ...saved } : x)))
+  }
+
   async function removeTarget(t: Target) {
     const hasAnswers = messages.some((m) => m.target_id === t.id)
     if (
@@ -572,6 +581,7 @@ export function Chat(props: Props) {
                       {t.usable ? t.endpoint_name : t.endpoint_id == null ? '端點已刪除' : `${t.endpoint_name}（無使用權限）`}
                     </div>
                   </div>
+                  <ThinkingControl target={t} editable={mine} onSave={(options) => void setThinking(t, options)} />
                   {mine && (
                     <IconButton label={`移除 ${t.model}`} size="icon-xs" onClick={() => void removeTarget(t)}>
                       <XIcon />
@@ -870,6 +880,91 @@ const Cell = memo(function Cell(props: {
     </Card>
   )
 })
+
+/** Common reasoning_effort values, offered as suggestions; which ones work depends on the server and model. */
+const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+const THINKING_DEFAULT = 'default'
+
+/** What a column's thinking options are, in a few words; empty when both are left to the server. */
+function thinkingSummary(t: Partial<ThinkingOptions>) {
+  return [t.reasoning_effort, t.thinking === 'on' ? '思考開' : t.thinking === 'off' ? '思考關' : ''].filter(Boolean).join(' · ')
+}
+
+/** Per-column control of how hard the model thinks. Servers differ on the knob, so both are offered. */
+function ThinkingControl(props: { target: Target; editable: boolean; onSave: (options: ThinkingOptions) => void }) {
+  const { target: t, editable } = props
+  // Conversations cached by an earlier version have targets without these fields.
+  const saved: ThinkingOptions = { reasoning_effort: t.reasoning_effort ?? '', thinking: t.thinking ?? '' }
+  const [effort, setEffort] = useState(saved.reasoning_effort)
+  useEffect(() => setEffort(saved.reasoning_effort), [saved.reasoning_effort])
+  const summary = thinkingSummary(saved)
+  if (!editable && !summary) return null
+
+  function save(next: ThinkingOptions) {
+    next = { ...next, reasoning_effort: next.reasoning_effort.trim().toLowerCase() }
+    if (next.reasoning_effort !== saved.reasoning_effort || next.thinking !== saved.thinking) props.onSave(next)
+  }
+  const listId = `efforts-${t.id}`
+
+  return (
+    <Popover onOpenChange={(open) => !open && save({ ...saved, reasoning_effort: effort })}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="xs"
+          className={cn('shrink-0 gap-1 px-1.5', !summary && 'text-muted-foreground')}
+          aria-label={`${t.model} 的思考設定${summary ? `：${summary}` : ''}`}
+          title="思考設定"
+        >
+          <BrainIcon />
+          {summary && <span className="max-w-24 truncate text-xs">{summary}</span>}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 gap-3">
+        <Field>
+          <FieldLabel htmlFor={`effort-${t.id}`}>思考強度</FieldLabel>
+          <Input
+            id={`effort-${t.id}`}
+            list={listId}
+            value={effort}
+            disabled={!editable}
+            maxLength={32}
+            autoComplete="off"
+            placeholder="預設"
+            onChange={(e) => setEffort(e.target.value)}
+            onBlur={() => save({ ...saved, reasoning_effort: effort })}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          />
+          <datalist id={listId}>
+            {EFFORTS.map((v) => (
+              <option key={v} value={v} />
+            ))}
+          </datalist>
+          <FieldDescription>以 reasoning_effort 送出（格式可在端點設定中更改）。可用的值依端點與模型而定，也可以自行輸入。</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={`thinking-${t.id}`}>思考開關</FieldLabel>
+          <Select
+            value={saved.thinking || THINKING_DEFAULT}
+            disabled={!editable}
+            onValueChange={(v) => save({ reasoning_effort: effort, thinking: v === THINKING_DEFAULT ? '' : (v as 'on' | 'off') })}
+          >
+            <SelectTrigger id={`thinking-${t.id}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={THINKING_DEFAULT}>預設</SelectItem>
+              <SelectItem value="on">開啟</SelectItem>
+              <SelectItem value="off">關閉</SelectItem>
+            </SelectContent>
+          </Select>
+          <FieldDescription>以 chat_template_kwargs 的 enable_thinking 與 thinking 送出，適用 llama.cpp 與 vLLM。</FieldDescription>
+        </Field>
+        <FieldDescription>留空或「預設」的項目不會送出。變更會套用到之後的回應。</FieldDescription>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 function ParamsPanel(props: {
   conv: Conversation

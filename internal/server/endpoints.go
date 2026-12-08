@@ -24,13 +24,21 @@ type Endpoint struct {
 	HasKey  bool   `json:"has_key"`
 	KeyHint string `json:"key_hint"` // the key with its middle masked, e.g. "sk-a****************9f2c"
 	Shared  bool   `json:"shared"`
+	// EffortFormat is how this server takes a reasoning effort; see the effort* constants.
+	EffortFormat string `json:"effort_format"`
 }
 
+const (
+	effortFlat   = "reasoning_effort" // {"reasoning_effort": "high"}: OpenAI, Ollama, DeepSeek, vLLM
+	effortObject = "reasoning"        // {"reasoning": {"effort": "high"}}: OpenRouter
+)
+
 type endpointInput struct {
-	Name    string  `json:"name"`
-	BaseURL string  `json:"base_url"`
-	APIKey  *string `json:"api_key"` // nil on update = keep the stored key
-	Shared  bool    `json:"shared"`
+	Name         string  `json:"name"`
+	BaseURL      string  `json:"base_url"`
+	APIKey       *string `json:"api_key"` // nil on update = keep the stored key
+	Shared       bool    `json:"shared"`
+	EffortFormat string  `json:"effort_format"` // empty = effortFlat
 }
 
 func (in *endpointInput) validate() error {
@@ -43,15 +51,21 @@ func (in *endpointInput) validate() error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errf(http.StatusBadRequest, "Base URL 需為 http(s) 網址，例如 http://192.168.1.10:8000/v1")
 	}
+	if in.EffortFormat == "" {
+		in.EffortFormat = effortFlat
+	}
+	if in.EffortFormat != effortFlat && in.EffortFormat != effortObject {
+		return errf(http.StatusBadRequest, "不支援的思考強度格式")
+	}
 	return nil
 }
 
-const endpointCols = `e.id, e.owner_id, u.username, e.name, e.base_url, e.api_key, e.shared`
+const endpointCols = `e.id, e.owner_id, u.username, e.name, e.base_url, e.api_key, e.shared, e.effort_format`
 
 func (s *Server) scanEndpoint(sc interface{ Scan(...any) error }) (Endpoint, error) {
 	var e Endpoint
 	var sealed string
-	err := sc.Scan(&e.ID, &e.OwnerID, &e.Owner, &e.Name, &e.BaseURL, &sealed, &e.Shared)
+	err := sc.Scan(&e.ID, &e.OwnerID, &e.Owner, &e.Name, &e.BaseURL, &sealed, &e.Shared, &e.EffortFormat)
 	e.HasKey, e.KeyHint = sealed != "", s.secrets.keyHint(sealed)
 	return e, err
 }
@@ -98,8 +112,8 @@ func (s *Server) createEndpoint(w http.ResponseWriter, r *http.Request, u *User)
 		key = strings.TrimSpace(*in.APIKey)
 	}
 	res, err := s.db.ExecContext(r.Context(),
-		`INSERT INTO endpoints(owner_id, name, base_url, api_key, shared, created_at) VALUES(?,?,?,?,?,?)`,
-		u.ID, in.Name, in.BaseURL, s.secrets.seal(key), in.Shared, nowMs())
+		`INSERT INTO endpoints(owner_id, name, base_url, api_key, shared, effort_format, created_at) VALUES(?,?,?,?,?,?,?)`,
+		u.ID, in.Name, in.BaseURL, s.secrets.seal(key), in.Shared, in.EffortFormat, nowMs())
 	if err != nil {
 		return err
 	}
@@ -144,7 +158,8 @@ func (s *Server) updateEndpoint(w http.ResponseWriter, r *http.Request, u *User)
 		return err
 	}
 	if _, err := s.db.ExecContext(r.Context(),
-		`UPDATE endpoints SET name = ?, base_url = ?, shared = ? WHERE id = ?`, in.Name, in.BaseURL, in.Shared, e.ID); err != nil {
+		`UPDATE endpoints SET name = ?, base_url = ?, shared = ?, effort_format = ? WHERE id = ?`,
+		in.Name, in.BaseURL, in.Shared, in.EffortFormat, e.ID); err != nil {
 		return err
 	}
 	if in.APIKey != nil {
@@ -175,17 +190,18 @@ func (s *Server) deleteEndpoint(w http.ResponseWriter, r *http.Request, u *User)
 
 // upstream holds what is needed to call an endpoint, including the secret key.
 type upstream struct {
-	Name    string
-	BaseURL string
-	APIKey  string
+	Name         string
+	BaseURL      string
+	APIKey       string
+	EffortFormat string
 }
 
 // usableEndpoint returns connection details if the user may use the endpoint.
 func (s *Server) usableEndpoint(ctx context.Context, id int64, u *User) (*upstream, error) {
 	var up upstream
 	err := s.db.QueryRowContext(ctx,
-		`SELECT name, base_url, api_key FROM endpoints WHERE id = ? AND (shared = 1 OR owner_id = ?)`, id, u.ID,
-	).Scan(&up.Name, &up.BaseURL, &up.APIKey)
+		`SELECT name, base_url, api_key, effort_format FROM endpoints WHERE id = ? AND (shared = 1 OR owner_id = ?)`, id, u.ID,
+	).Scan(&up.Name, &up.BaseURL, &up.APIKey, &up.EffortFormat)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errf(http.StatusForbidden, "端點不存在，或你沒有使用權限")
 	}

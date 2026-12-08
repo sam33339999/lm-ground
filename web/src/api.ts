@@ -32,7 +32,11 @@ export interface Endpoint {
   /** The stored key with its middle masked; the key itself never leaves the server. */
   key_hint: string
   shared: boolean
+  /** How this server takes a reasoning effort: flat `reasoning_effort`, or a `reasoning` object with `effort`. */
+  effort_format: EffortFormat
 }
+
+export type EffortFormat = 'reasoning_effort' | 'reasoning'
 
 /** A reusable persona: a named system prompt a conversation can start from. */
 export interface Soul {
@@ -146,11 +150,20 @@ export interface Target {
   endpoint_name: string
   model: string
   usable: boolean
+  /** Sent in the endpoint's effort format; '' leaves it to the server. The accepted values depend on the server and model. */
+  reasoning_effort: string
+  /** Sent as chat_template_kwargs (llama.cpp, vLLM); '' leaves it to the server. */
+  thinking: '' | 'on' | 'off'
 }
+
+export type ThinkingOptions = Pick<Target, 'reasoning_effort' | 'thinking'>
 
 export interface Meta {
   endpoint?: string
   model?: string
+  /** The thinking options the answer was asked for with, when any were set. */
+  reasoning_effort?: string
+  thinking?: 'on' | 'off'
   total_ms?: number
   ttft_ms?: number
   chunks?: number
