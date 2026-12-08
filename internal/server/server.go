@@ -33,6 +33,7 @@ type Server struct {
 	cfg     Config
 	client  *http.Client // for requests to LLM servers and tool providers
 	jobs    jobRegistry  // answers being generated
+	sched   scheduler    // runs schedules when they are due
 	secrets *sealer      // encrypts stored API keys
 }
 
@@ -51,6 +52,9 @@ func New(db *sql.DB, dataDir string, static fs.FS, cfg Config) (*Server, error) 
 	}
 	s.gcImages()
 	go s.pruneRequestLogs()
+	if err := s.startScheduler(); err != nil {
+		return nil, fmt.Errorf("scheduler: %w", err)
+	}
 	return s, nil
 }
 
@@ -111,6 +115,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/conversations/{id}/generate", s.authed(s.generate))
 	mux.HandleFunc("GET /api/conversations/{id}/generate", s.authed(s.attachGeneration))
 	mux.HandleFunc("POST /api/conversations/{id}/generate/stop", s.authed(s.stopGeneration))
+
+	mux.HandleFunc("GET /api/schedules", s.authed(s.listSchedules))
+	mux.HandleFunc("POST /api/schedules", s.authed(s.createSchedule))
+	mux.HandleFunc("POST /api/schedules/preview", s.authed(s.previewSchedule))
+	mux.HandleFunc("POST /api/schedules/translate", s.authed(s.translateSchedule))
+	mux.HandleFunc("GET /api/schedules/{id}", s.authed(s.getSchedule))
+	mux.HandleFunc("PUT /api/schedules/{id}", s.authed(s.updateSchedule))
+	mux.HandleFunc("DELETE /api/schedules/{id}", s.authed(s.deleteSchedule))
+	mux.HandleFunc("POST /api/schedules/{id}/run", s.authed(s.runScheduleNow))
 
 	mux.HandleFunc("GET /api/stats", s.authed(s.stats))
 

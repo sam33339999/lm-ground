@@ -147,44 +147,55 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, u *User) error
 	if err := readJSON(w, r, &in); err != nil {
 		return err
 	}
-	ctx := r.Context()
-	g := &generation{s: s, user: u, conv: c, targetID: in.TargetID, turn: in.Turn}
-	var endpointID sql.NullInt64
-	err = s.db.QueryRowContext(ctx,
-		`SELECT model, endpoint_id, reasoning_effort, thinking FROM targets WHERE id = ? AND conversation_id = ?`, in.TargetID, c.ID,
-	).Scan(&g.model, &endpointID, &g.thinking.ReasoningEffort, &g.thinking.Thinking)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errf(http.StatusNotFound, "找不到這個模型欄位")
-	}
+	j, err := s.startGeneration(r.Context(), u, c, in.TargetID, in.Turn)
 	if err != nil {
 		return err
 	}
+	watchJob(w, r, j)
+	return nil
+}
+
+// startGeneration starts the job that answers one turn for one target, as the given user. ctx only
+// covers the setup; the job itself runs until it finishes or is stopped. Used by the generate
+// request and by schedule runs, so both produce answers the same way.
+func (s *Server) startGeneration(ctx context.Context, u *User, c *Conversation, targetID int64, turn int) (*job, error) {
+	g := &generation{s: s, user: u, conv: c, targetID: targetID, turn: turn}
+	var endpointID sql.NullInt64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT model, endpoint_id, reasoning_effort, thinking FROM targets WHERE id = ? AND conversation_id = ?`, targetID, c.ID,
+	).Scan(&g.model, &endpointID, &g.thinking.ReasoningEffort, &g.thinking.Thinking)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errf(http.StatusNotFound, "找不到這個模型欄位")
+	}
+	if err != nil {
+		return nil, err
+	}
 	if !endpointID.Valid {
-		return errf(http.StatusBadRequest, "這個欄位的端點已被刪除")
+		return nil, errf(http.StatusBadRequest, "這個欄位的端點已被刪除")
 	}
 	if g.up, err = s.usableEndpoint(ctx, endpointID.Int64, u); err != nil {
-		return err
+		return nil, err
 	}
-	if g.messages, g.redacted, err = s.buildHistory(ctx, c, in.TargetID, in.Turn); err != nil {
-		return err
+	if g.messages, g.redacted, err = s.buildHistory(ctx, c, targetID, turn); err != nil {
+		return nil, err
 	}
 	if g.tools, err = s.conversationTools(ctx, c, u); err != nil {
-		return err
+		return nil, err
 	}
 
-	key := jobKey{conv: c.ID, target: in.TargetID, turn: in.Turn}
+	key := jobKey{conv: c.ID, target: targetID, turn: turn}
 	jobCtx, cancel := context.WithCancel(context.Background())
-	g.job = &job{cancel: cancel, subs: map[chan []byte]struct{}{}}
+	g.job = &job{cancel: cancel, subs: map[chan []byte]struct{}{}, done: make(chan struct{})}
 	if !s.jobs.add(key, g.job) {
 		cancel()
-		return errf(http.StatusConflict, "這個回應正在生成中")
+		return nil, errf(http.StatusConflict, "這個回應正在生成中")
 	}
 	// Regenerating keeps the previous answer as history instead of deleting it.
 	if _, err := s.db.ExecContext(ctx,
-		`UPDATE messages SET superseded = 1 WHERE conversation_id = ? AND target_id = ? AND turn = ?`, c.ID, in.TargetID, in.Turn); err != nil {
+		`UPDATE messages SET superseded = 1 WHERE conversation_id = ? AND target_id = ? AND turn = ?`, c.ID, targetID, turn); err != nil {
 		s.jobs.remove(key)
 		cancel()
-		return err
+		return nil, err
 	}
 	go func() {
 		defer cancel()
@@ -194,8 +205,7 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, u *User) error
 		s.jobs.remove(key)
 		g.job.finish(final)
 	}()
-	watchJob(w, r, g.job)
-	return nil
+	return g.job, nil
 }
 
 // generation is the state of one running answer.

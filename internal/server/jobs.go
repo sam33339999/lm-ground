@@ -40,7 +40,8 @@ type job struct {
 	reasoning strings.Builder
 	tools     []toolCall
 	subs      map[chan []byte]struct{}
-	final     []byte // the last event; set once the job has finished
+	final     []byte        // the last event; set once the job has finished
+	done      chan struct{} // closed once the job has finished and its answer is saved
 }
 
 func encodeEvent(v any) []byte {
@@ -100,6 +101,7 @@ func (j *job) finish(ev any) {
 		close(ch)
 	}
 	j.subs = nil
+	close(j.done)
 }
 
 // subscribe returns the events that bring a new watcher up to date and, unless the job has
@@ -196,8 +198,10 @@ func (r *jobRegistry) runningConversations() map[int64]bool {
 	return out
 }
 
-// Shutdown stops every running generation and waits (up to ctx) for the partial answers to be saved.
+// Shutdown stops the scheduler and every running generation, and waits (up to ctx) for the partial
+// answers to be saved.
 func (s *Server) Shutdown(ctx context.Context) {
+	s.sched.stop()
 	s.jobs.mu.Lock()
 	for _, j := range s.jobs.jobs {
 		j.cancel()
@@ -206,6 +210,7 @@ func (s *Server) Shutdown(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
 		s.jobs.wg.Wait()
+		s.sched.wg.Wait()
 		close(done)
 	}()
 	select {

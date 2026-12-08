@@ -1,10 +1,18 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
+	"time"
 )
 
 func TestULID(t *testing.T) {
@@ -183,5 +191,154 @@ func TestThinkingOptions(t *testing.T) {
 	}
 	if _, err := db.Exec(`SELECT effort_format FROM endpoints`); err != nil {
 		t.Errorf("column was not migrated: %v", err)
+	}
+}
+
+func TestCron(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC) // a Tuesday
+	expr, sched, loc, err := checkCron("  0   9 * * 1-5 ", "Asia/Taipei", now)
+	if err != nil || expr != "0 9 * * 1-5" {
+		t.Fatalf("checkCron: %q %v", expr, err)
+	}
+	// 10:00 UTC is 18:00 in Taipei, so the next weekday 09:00 there is 01:00 UTC the day after.
+	if got := nextRuns(sched, loc, now, 1)[0].UTC(); !got.Equal(time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)) {
+		t.Errorf("next run = %v", got)
+	}
+	for _, bad := range []struct{ expr, tz string }{
+		{"* * * * *", "UTC"},             // every minute
+		{"0,3 9 * * *", "UTC"},           // two runs three minutes apart
+		{"@every 10m", "UTC"},            // not tied to the clock
+		{"CRON_TZ=UTC 0 9 * * *", "UTC"}, // the zone is a separate field
+		{"0 9 * *", "UTC"},               // four fields
+		{"0 0 9 * * *", "UTC"},           // six fields
+		{"0 9 30 2 *", "UTC"},            // 30 February never comes
+		{"0 9 * * *", ""},                // no zone
+		{"0 9 * * *", "Mars/Olympus"},    // unknown zone
+	} {
+		if _, _, _, err := checkCron(bad.expr, bad.tz, now); err == nil {
+			t.Errorf("accepted %q in %q", bad.expr, bad.tz)
+		}
+	}
+	if _, _, _, err := checkCron("*/5 * * * *", "UTC", now); err != nil {
+		t.Errorf("every 5 minutes should be allowed: %v", err)
+	}
+
+	for in, want := range map[string]string{
+		"0 9 * * 1-5": "0 9 * * 1-5",
+		"<think>weekdays…\n0 0 * * *</think>\n`0 9 * * 1-5`": "0 9 * * 1-5",
+		"The expression is `30 8 * * MON` (every Monday).":   "30 8 * * MON",
+		"```\n*/15 * * * *\n```":                             "*/15 * * * *",
+		"**0 9 * * ***":                                      "0 9 * * *",
+		"@daily":                                             "@daily",
+	} {
+		if got, err := extractCron(in); err != nil || got != want {
+			t.Errorf("extractCron(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := extractCron("IMPOSSIBLE"); !errors.Is(err, errCronImpossible) {
+		t.Errorf("IMPOSSIBLE: %v", err)
+	}
+	if _, err := extractCron("I think that would be every morning."); err == nil || errors.Is(err, errCronImpossible) {
+		t.Errorf("prose: %v", err)
+	}
+}
+
+// A schedule that is due starts a conversation owned by its owner, answered by its model; one whose
+// time passed long ago is skipped; and a schedule never runs twice at once.
+func TestScheduleRun(t *testing.T) {
+	release := make(chan struct{})
+	var calls atomic.Int32
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body struct {
+			Messages []map[string]any `json:"messages"`
+			Tools    []any            `json:"tools"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		if len(body.Messages) != 2 || body.Messages[0]["content"] != "be brief" || body.Messages[1]["content"] != "say hi" || body.Tools != nil {
+			t.Errorf("unexpected request: %+v", body)
+		}
+		<-release
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi there\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer llm.Close()
+
+	dir := t.TempDir()
+	db, err := OpenDB(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s, err := New(db, dir, fstest.MapFS{}, Config{SecretKey: make([]byte, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown(context.Background())
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO users(username, pw_hash, is_admin, created_at) VALUES('a', 'x', 1, 0)`)
+	exec(`INSERT INTO endpoints(owner_id, name, base_url, created_at) VALUES(1, 'fake', ?, 0)`, llm.URL)
+	now := time.Now()
+	insert := func(name string, due time.Time) {
+		exec(`INSERT INTO schedules(owner_id, name, cron, timezone, prompt, system_prompt, targets, enabled, next_run_at, created_at, updated_at)
+		      VALUES(1, ?, '0 9 * * *', 'Asia/Taipei', 'say hi', 'be brief', '[{"endpoint_id":1,"model":"m1"}]', 1, ?, 0, 0)`, name, due.UnixMilli())
+	}
+	insert("due", now.Add(-time.Second))
+	insert("missed", now.Add(-time.Hour))
+	insert("later", now.Add(time.Hour))
+
+	s.runDue(now)
+	var convs, schedule int
+	db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(schedule_id), 0) FROM conversations`).Scan(&convs, &schedule)
+	if convs != 1 || schedule != 1 {
+		t.Fatalf("after runDue: %d conversations, schedule %d; want 1 from schedule 1", convs, schedule)
+	}
+	for id := 1; id <= 2; id++ { // both moved on to a time in the future, whether run or skipped
+		var next int64
+		db.QueryRow(`SELECT next_run_at FROM schedules WHERE id = ?`, id).Scan(&next)
+		if next <= now.UnixMilli() {
+			t.Errorf("schedule %d was not moved on: next_run_at = %d", id, next)
+		}
+	}
+	if !s.sched.isRunning(1) || s.sched.isRunning(2) {
+		t.Fatal("schedule 1 should be running and schedule 2 not")
+	}
+	sc, err := scanSchedule(db.QueryRow(`SELECT ` + scheduleCols + ` FROM schedules WHERE id = 1`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.startRun(context.Background(), sc); !errors.Is(err, errScheduleBusy) {
+		t.Fatalf("second run while the first is going: %v", err)
+	}
+
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for s.sched.isRunning(1) {
+		if time.Now().After(deadline) {
+			t.Fatal("run did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var title, answer, lastError string
+	var owner int64
+	db.QueryRow(`SELECT c.title, c.owner_id, m.content FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE m.role = 'assistant'`).
+		Scan(&title, &owner, &answer)
+	db.QueryRow(`SELECT last_error FROM schedules WHERE id = 1`).Scan(&lastError)
+	if answer != "hi there" || owner != 1 || !strings.HasPrefix(title, "due · ") || lastError != "" || calls.Load() != 1 {
+		t.Errorf("answer=%q owner=%d title=%q last_error=%q calls=%d", answer, owner, title, lastError, calls.Load())
+	}
+
+	// An endpoint that has gone away is reported on the schedule instead of running.
+	exec(`DELETE FROM endpoints`)
+	exec(`UPDATE schedules SET next_run_at = ? WHERE id = 1`, now.UnixMilli())
+	s.runDue(now)
+	db.QueryRow(`SELECT last_error FROM schedules WHERE id = 1`).Scan(&lastError)
+	if !strings.Contains(lastError, "沒有可用的模型") || calls.Load() != 1 {
+		t.Errorf("last_error=%q calls=%d", lastError, calls.Load())
 	}
 }

@@ -96,7 +96,9 @@ CREATE TABLE IF NOT EXISTS conversations(
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   -- JSON array of the ids of the tools enabled for this conversation.
-  tool_ids TEXT NOT NULL DEFAULT '[]'
+  tool_ids TEXT NOT NULL DEFAULT '[]',
+  -- The schedule whose run created this conversation; NULL for one a person started.
+  schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL
 );
 -- How one user has filed a conversation they can see. Personal: pinning or archiving a shared
 -- conversation does not change it for anyone else.
@@ -166,6 +168,26 @@ CREATE TABLE IF NOT EXISTS request_logs(
   aborted INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_request_logs_created ON request_logs(created_at);
+-- A schedule sends a fixed prompt to chosen models at the times its cron expression gives.
+-- Each run becomes a new conversation (conversations.schedule_id) owned by the schedule's owner.
+CREATE TABLE IF NOT EXISTS schedules(
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  cron TEXT NOT NULL,     -- standard 5-field expression, read in timezone
+  timezone TEXT NOT NULL, -- IANA name, e.g. Asia/Taipei
+  prompt TEXT NOT NULL,
+  system_prompt TEXT NOT NULL DEFAULT '',
+  targets TEXT NOT NULL DEFAULT '[]',  -- JSON array of {endpoint_id, model, reasoning_effort, thinking}
+  tool_ids TEXT NOT NULL DEFAULT '[]', -- JSON array: the only tools a run may use
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_run_at INTEGER, -- NULL while disabled
+  last_run_at INTEGER,
+  last_error TEXT NOT NULL DEFAULT '', -- why the last run failed, or which of its models did; '' if it went well
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
 `
 
 // OpenDB opens (creating if needed) the SQLite database and applies the schema.
@@ -230,6 +252,17 @@ func migrate(db *sql.DB) error {
 				return err
 			}
 		}
+	}
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'schedule_id')`).Scan(&has); err != nil {
+		return err
+	}
+	if !has {
+		if _, err := db.Exec(`ALTER TABLE conversations ADD COLUMN schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL`); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_conversations_schedule ON conversations(schedule_id)`); err != nil {
+		return err
 	}
 	return migrateConversationUIDs(db)
 }

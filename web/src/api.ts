@@ -121,6 +121,8 @@ export interface ConvSummary {
   /** Pinned / archived by the signed-in user; personal, even for shared conversations. */
   pinned: boolean
   archived: boolean
+  /** Produced by a run of a schedule. */
+  scheduled?: boolean
 }
 
 export interface Params {
@@ -201,6 +203,61 @@ export interface ConvDetail {
   messages: Message[]
   /** Answers the server is still generating; attach to them to follow along. */
   running: { target_id: number; turn: number }[]
+}
+
+/** One model a schedule asks. Like a conversation's target, but not yet a column of anything. */
+export interface ScheduleTarget extends ThinkingOptions {
+  endpoint_id: number
+  endpoint_name: string
+  model: string
+  /** False if the endpoint is gone or no longer shared with the owner; a run skips it. */
+  usable: boolean
+}
+
+/** A fixed prompt sent to chosen models at the times a cron expression gives. Each run is a new conversation. */
+export interface Schedule {
+  id: number
+  owner_id: number
+  name: string
+  /** Standard 5-field cron expression, read in `timezone`. */
+  cron: string
+  /** IANA time zone name, e.g. Asia/Taipei. */
+  timezone: string
+  prompt: string
+  system_prompt: string
+  targets: ScheduleTarget[]
+  /** The only tools a run may use. */
+  tool_ids: number[]
+  enabled: boolean
+  /** Null while disabled. */
+  next_run_at: number | null
+  last_run_at: number | null
+  /** What went wrong in the last run; empty if it went well. */
+  last_error: string
+  running: boolean
+  updated_at: number
+}
+
+/** One run of a schedule: the conversation it produced and how it went. */
+export interface ScheduleRun {
+  /** The conversation's public id. */
+  id: string
+  title: string
+  created_at: number
+  running: boolean
+  answers: number
+  errors: number
+}
+
+export interface ScheduleDetail {
+  schedule: Schedule
+  runs: ScheduleRun[]
+}
+
+/** A checked cron expression and the next times it would run. */
+export interface CronPreview {
+  cron: string
+  next_runs: number[]
 }
 
 /** One generation (answer) with its timing, as returned by /api/stats. */

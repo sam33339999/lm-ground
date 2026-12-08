@@ -891,7 +891,11 @@ function thinkingSummary(t: Partial<ThinkingOptions>) {
 }
 
 /** Per-column control of how hard the model thinks. Servers differ on the knob, so both are offered. */
-function ThinkingControl(props: { target: Target; editable: boolean; onSave: (options: ThinkingOptions) => void }) {
+export function ThinkingControl(props: {
+  target: Pick<Target, 'id' | 'model' | 'reasoning_effort' | 'thinking'>
+  editable: boolean
+  onSave: (options: ThinkingOptions) => void
+}) {
   const { target: t, editable } = props
   // Conversations cached by an earlier version have targets without these fields.
   const saved: ThinkingOptions = { reasoning_effort: t.reasoning_effort ?? '', thinking: t.thinking ?? '' }

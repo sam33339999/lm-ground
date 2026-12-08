@@ -99,19 +99,33 @@ func (s *Server) autoTitleConversation(w http.ResponseWriter, r *http.Request, u
 	if answer != "" {
 		excerpt += "\n\nAssistant: " + truncateRunes(answer, 2000)
 	}
-	payload, _ := json.Marshal(map[string]any{
-		"model":  model,
-		"stream": false,
-		"messages": []map[string]string{
-			{"role": "system", "content": titlePrompt},
-			{"role": "user", "content": excerpt},
-		},
+	reply, err := s.chatOnce(ctx, u, up, model, c.UID, []map[string]string{
+		{"role": "system", "content": titlePrompt},
+		{"role": "user", "content": excerpt},
 	})
+	if err != nil {
+		return errf(http.StatusBadGateway, "%v", err)
+	}
+	title := cleanTitle(reply)
+	if title == "" {
+		return errf(http.StatusBadGateway, "模型沒有回傳可用的標題")
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE conversations SET title = ? WHERE id = ?`, title, c.ID); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"title": title})
+	return nil
+}
 
+// chatOnce sends one non-streaming chat request and returns the model's reply. It is for the small
+// jobs the server asks a model to do itself (naming a conversation, turning words into a cron
+// expression). convUID is the conversation the request log files it under; it may be empty.
+func (s *Server) chatOnce(ctx context.Context, u *User, up *upstream, model, convUID string, messages []map[string]string) (string, error) {
+	payload, _ := json.Marshal(map[string]any{"model": model, "stream": false, "messages": messages})
 	start := time.Now()
-	entry := requestLog{UserID: u.ID, Username: u.Username, ConversationID: c.UID, Endpoint: up.Name,
+	entry := requestLog{UserID: u.ID, Username: u.Username, ConversationID: convUID, Endpoint: up.Name,
 		URL: up.BaseURL + "/chat/completions", Model: model, RequestBody: string(payload)}
-	title, err := func() (string, error) {
+	reply, err := func() (string, error) {
 		req, err := up.newRequest(ctx, http.MethodPost, "/chat/completions", bytes.NewReader(payload))
 		if err != nil {
 			return "", errors.New("無效的 Base URL")
@@ -136,10 +150,7 @@ func (s *Server) autoTitleConversation(w http.ResponseWriter, r *http.Request, u
 		if json.Unmarshal(body, &parsed) != nil || len(parsed.Choices) == 0 {
 			return "", errors.New("端點的回應不是預期的格式")
 		}
-		if t := cleanTitle(parsed.Choices[0].Message.Content); t != "" {
-			return t, nil
-		}
-		return "", errors.New("模型沒有回傳可用的標題")
+		return parsed.Choices[0].Message.Content, nil
 	}()
 	if s.cfg.RequestLog {
 		entry.DurationMs = time.Since(start).Milliseconds()
@@ -150,12 +161,5 @@ func (s *Server) autoTitleConversation(w http.ResponseWriter, r *http.Request, u
 			log.Printf("request log: %v", lerr)
 		}
 	}
-	if err != nil {
-		return errf(http.StatusBadGateway, "%v", err)
-	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE conversations SET title = ? WHERE id = ?`, title, c.ID); err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"title": title})
-	return nil
+	return reply, err
 }

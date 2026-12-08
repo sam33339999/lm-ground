@@ -1,5 +1,6 @@
 import {
   BookmarkIcon,
+  CalendarClockIcon,
   ChevronsUpDownIcon,
   CircleUserIcon,
   GaugeIcon,
@@ -52,11 +53,12 @@ import { Chat, lastTargets, lastTools, setDraft } from './Chat'
 import { ConversationList } from './ConversationList'
 import { Prompts } from './Prompts'
 import { Requests } from './Requests'
+import { Schedules } from './Schedules'
 import { Settings } from './Settings'
 import { Stats } from './Stats'
 
 // The current view lives in the URL hash (#/c/12, #/stats) so a shared conversation can be linked to.
-type Route = { view: 'home' } | { view: 'conv'; id: string } | { view: 'stats' } | { view: 'prompts'; id: number | null } | { view: 'requests'; id: number | null }
+type Route = { view: 'home' } | { view: 'conv'; id: string } | { view: 'stats' } | { view: 'prompts'; id: number | null } | { view: 'requests'; id: number | null } | { view: 'schedules'; id: number | null }
 
 function readRoute(): Route {
   const m = location.hash.match(/^#\/c\/([0-9A-Za-z]{26})$/)
@@ -65,6 +67,8 @@ function readRoute(): Route {
   if (prompt) return { view: 'prompts', id: prompt[1] ? Number(prompt[1]) : null }
   const req = location.hash.match(/^#\/requests(?:\/(\d+))?$/)
   if (req) return { view: 'requests', id: req[1] ? Number(req[1]) : null }
+  const sched = location.hash.match(/^#\/schedules(?:\/(\d+))?$/)
+  if (sched) return { view: 'schedules', id: sched[1] ? Number(sched[1]) : null }
   return location.hash === '#/stats' ? { view: 'stats' } : { view: 'home' }
 }
 
@@ -215,6 +219,12 @@ export function App() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>
+                  <SidebarMenuButton isActive={route.view === 'schedules'} onClick={() => go('#/schedules')}>
+                    <CalendarClockIcon />
+                    <span>排程</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
                   <SidebarMenuButton isActive={route.view === 'stats'} onClick={() => go('#/stats')}>
                     <GaugeIcon />
                     <span>速度統計</span>
@@ -290,6 +300,16 @@ export function App() {
           <Requests openId={route.id} onSelect={(id) => go(id == null ? '#/requests' : `#/requests/${id}`)} />
         ) : route.view === 'prompts' ? (
           <Prompts me={me} openId={route.id} onSelect={(id) => go(id == null ? '#/prompts' : `#/prompts/${id}`)} onUse={(content) => void newConversation(content)} />
+        ) : route.view === 'schedules' ? (
+          <Schedules
+            endpoints={endpoints}
+            souls={souls}
+            tools={tools}
+            openId={route.id}
+            onSelect={(id) => go(id == null ? '#/schedules' : `#/schedules/${id}`)}
+            onRan={listChanged}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         ) : route.view === 'stats' ? (
           <Stats me={me} onOpen={open} />
         ) : currentId == null ? (

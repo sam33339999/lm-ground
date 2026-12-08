@@ -22,6 +22,7 @@ The whole service is one binary (Go backend with the React frontend embedded) an
 - **Tool use**: web search (DeepSeek Search API or SearXNG), with sources shown under the answer.
 - **Souls**: reusable system prompts you pick when starting a conversation.
 - **Prompt library**: keep prompts worth keeping, together with what different models answered.
+- **Schedules**: like a crontab for prompts. Send a fixed prompt to chosen models at set times; describe the time in words and a model turns it into a cron expression, shown with its next run times before you save. Each run is a new conversation.
 - **Rendering**: Markdown, highlighted code with a copy button, math, Mermaid diagrams, HTML preview (sandboxed iframe), image upload.
 - **Conversation management**: search, pin, archive, automatic titles, Markdown export, copy the whole conversation.
 - **Speed statistics**: time to first token and generation speed per model.
@@ -122,7 +123,7 @@ go test ./...
 ## Layout
 
 - `main.go`, `cli.go`, `admin_cli.go`: commands and flags
-- `internal/server/`: HTTP API (accounts, endpoints, conversations, generation, tools, prompt library, images) and maintenance functions
+- `internal/server/`: HTTP API (accounts, endpoints, conversations, generation, tools, prompt library, schedules, images) and maintenance functions
 - `web/`: React + Vite + Tailwind frontend; `web/embed.go` embeds `web/dist` into the binary
   - `web/src/components/ui/`: shadcn/ui components (add with `pnpm dlx shadcn@latest add <name>`)
   - `web/src/components/ai-elements/`: components from the AI Elements registry

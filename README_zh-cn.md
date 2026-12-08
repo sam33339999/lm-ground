@@ -21,6 +21,7 @@
 - **工具调用**：联网搜索（DeepSeek Search API 或 SearXNG），回答附带来源。
 - **人设（soul）**：可重复使用的 system prompt，开始对话时选用。
 - **提示词库**：收藏提示词，并保存不同模型对同一提示词的回答。
+- **定时任务**：像 crontab 一样，在指定时间把固定的提示词发送给选定的模型；可以用文字描述时间，由模型转成 cron，保存前会显示接下来的执行时间供确认。每次执行都是一个新对话。
 - **内容呈现**：Markdown、代码高亮与复制、数学公式、Mermaid 图表、HTML 预览（沙箱 iframe）、图片上传。
 - **对话管理**：搜索、置顶、归档、自动命名、导出 Markdown、复制整个对话。
 - **速度统计**：各模型的首字时间与生成速度。
@@ -119,7 +120,7 @@ go test ./...
 ## 结构
 
 - `main.go`、`cli.go`、`admin_cli.go`：命令与参数
-- `internal/server/`：HTTP API（账号、端点、对话、生成回答、工具、提示词库、图片）与维护功能
+- `internal/server/`：HTTP API（账号、端点、对话、生成回答、工具、提示词库、定时任务、图片）与维护功能
 - `web/`：React + Vite + Tailwind 前端，`web/embed.go` 把 `web/dist` 内嵌进可执行文件
   - `web/src/components/ui/`：shadcn/ui 组件（`pnpm dlx shadcn@latest add <name>` 添加）
   - `web/src/components/ai-elements/`：来自 AI Elements registry 的组件

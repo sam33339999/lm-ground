@@ -1,6 +1,7 @@
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  CalendarClockIcon,
   ChevronRightIcon,
   ClipboardCopyIcon,
   CopyPlusIcon,
@@ -127,7 +128,7 @@ export function ConversationList(props: {
           <SidebarMenuItem>
             <SidebarMenuButton asChild isActive={c.id === currentId} title={c.title}>
               <a href={`#/c/${c.id}`}>
-                <MessageSquareIcon />
+                {c.scheduled ? <CalendarClockIcon aria-label="排程產生" /> : <MessageSquareIcon />}
                 <span>{c.title}</span>
               </a>
             </SidebarMenuButton>

@@ -193,7 +193,7 @@ func (s *Server) loadMessages(ctx context.Context, where string, args ...any) ([
 func (s *Server) listConversations(w http.ResponseWriter, r *http.Request, u *User) error {
 	rows, err := s.db.QueryContext(r.Context(),
 		`SELECT c.id, c.uid, c.owner_id, u.username, c.title, c.shared, c.updated_at,
-		        COALESCE(k.pinned, 0), COALESCE(k.archived, 0)
+		        COALESCE(k.pinned, 0), COALESCE(k.archived, 0), c.schedule_id IS NOT NULL
 		 FROM conversations c JOIN users u ON u.id = c.owner_id
 		 LEFT JOIN conversation_marks k ON k.conversation_id = c.id AND k.user_id = ?
 		 WHERE c.owner_id = ? OR c.shared = 1 ORDER BY c.updated_at DESC`, u.ID, u.ID)
@@ -208,16 +208,17 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request, u *Us
 		Title     string `json:"title"`
 		Shared    bool   `json:"shared"`
 		UpdatedAt int64  `json:"updated_at"`
-		Running   bool   `json:"running"`  // an answer is being generated right now
-		Pinned    bool   `json:"pinned"`   // by this user
-		Archived  bool   `json:"archived"` // by this user
+		Running   bool   `json:"running"`   // an answer is being generated right now
+		Pinned    bool   `json:"pinned"`    // by this user
+		Archived  bool   `json:"archived"`  // by this user
+		Scheduled bool   `json:"scheduled"` // produced by a run of a schedule
 	}
 	running := s.jobs.runningConversations()
 	out := []item{}
 	for rows.Next() {
 		var it item
 		var pk int64
-		if err := rows.Scan(&pk, &it.ID, &it.OwnerID, &it.Owner, &it.Title, &it.Shared, &it.UpdatedAt, &it.Pinned, &it.Archived); err != nil {
+		if err := rows.Scan(&pk, &it.ID, &it.OwnerID, &it.Owner, &it.Title, &it.Shared, &it.UpdatedAt, &it.Pinned, &it.Archived, &it.Scheduled); err != nil {
 			return err
 		}
 		it.Running = running[pk]
