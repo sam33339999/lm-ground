@@ -39,7 +39,6 @@ import {
   SidebarGroupContent,
   SidebarGroupLabel,
   SidebarMenu,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
@@ -71,6 +70,7 @@ export function ConversationList(props: {
   const confirm = useConfirm()
   const [query, setQuery] = useState('')
   const [showArchived, setShowArchived] = useState(false)
+  const [showScheduled, setShowScheduled] = useState(false)
   const [renaming, setRenaming] = useState<ConvSummary | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -129,16 +129,23 @@ export function ConversationList(props: {
             <SidebarMenuButton asChild isActive={c.id === currentId} title={c.title}>
               <a href={`#/c/${c.id}`}>
                 {c.scheduled ? <CalendarClockIcon aria-label="排程產生" /> : <MessageSquareIcon />}
-                <span>{c.title}</span>
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                {/* In the row, not laid over it: a long owner name must shorten the title, not cover it. */}
+                {(c.running || busyId === c.id || c.pinned || c.shared || !mine) && (
+                  <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    {(c.running || busyId === c.id) && <Spinner className="size-3.5" aria-label={c.running ? '生成中' : '命名中'} />}
+                    {c.pinned && <PinIcon className="size-3.5" aria-label="已固定" />}
+                    {!mine ? (
+                      <span className="max-w-20 truncate" title={c.owner}>
+                        {c.owner}
+                      </span>
+                    ) : (
+                      c.shared && <UsersIcon className="size-3.5" aria-label="已共用" />
+                    )}
+                  </span>
+                )}
               </a>
             </SidebarMenuButton>
-            {(c.running || busyId === c.id || c.pinned || c.shared || !mine) && (
-              <SidebarMenuBadge className="gap-1.5">
-                {(c.running || busyId === c.id) && <Spinner className="size-3.5" aria-label={c.running ? '生成中' : '命名中'} />}
-                {c.pinned && <PinIcon className="size-3.5" aria-label="已固定" />}
-                {!mine ? c.owner : c.shared && <UsersIcon className="size-3.5" aria-label="已共用" />}
-              </SidebarMenuBadge>
-            )}
           </SidebarMenuItem>
         </ContextMenuTrigger>
         <ContextMenuContent className="min-w-52">
@@ -220,10 +227,31 @@ export function ConversationList(props: {
       </SidebarGroup>
     )
 
+  /** A group that stays closed until asked for, for conversations that would otherwise crowd out the rest. */
+  const folded = (label: string, list: ConvSummary[], open: boolean, setOpen: (open: boolean) => void) =>
+    list.length > 0 && (
+      <SidebarGroup>
+        <SidebarGroupLabel asChild>
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}>
+            <ChevronRightIcon className={cn('mr-1 transition-transform', open && 'rotate-90')} />
+            {label}（{list.length}）{!open && list.some((c) => c.running) && <Spinner className="ml-auto size-3.5" aria-label="生成中" />}
+          </button>
+        </SidebarGroupLabel>
+        {open && (
+          <SidebarGroupContent>
+            <SidebarMenu>{list.map(item)}</SidebarMenu>
+          </SidebarGroupContent>
+        )}
+      </SidebarGroup>
+    )
+
   const q = query.trim().toLowerCase()
   const active = convs.filter((c) => !c.archived)
   const archived = convs.filter((c) => c.archived)
   const unpinned = active.filter((c) => !c.pinned)
+  // A schedule adds a conversation every run, so its own get a group of their own; pin one to keep it in sight.
+  const own = unpinned.filter((c) => c.owner_id === me.id)
+  const scheduled = own.filter((c) => c.scheduled)
 
   return (
     <>
@@ -250,28 +278,15 @@ export function ConversationList(props: {
           )}
           {group(
             '我的對話',
-            unpinned.filter((c) => c.owner_id === me.id),
+            own.filter((c) => !c.scheduled),
             '還沒有對話',
           )}
           {group(
             '其他人共用的',
             unpinned.filter((c) => c.owner_id !== me.id),
           )}
-          {archived.length > 0 && (
-            <SidebarGroup>
-              <SidebarGroupLabel asChild>
-                <button type="button" onClick={() => setShowArchived((v) => !v)} aria-expanded={showArchived}>
-                  <ChevronRightIcon className={cn('mr-1 transition-transform', showArchived && 'rotate-90')} />
-                  已封存（{archived.length}）
-                </button>
-              </SidebarGroupLabel>
-              {showArchived && (
-                <SidebarGroupContent>
-                  <SidebarMenu>{archived.map(item)}</SidebarMenu>
-                </SidebarGroupContent>
-              )}
-            </SidebarGroup>
-          )}
+          {folded('排程產生的', scheduled, showScheduled, setShowScheduled)}
+          {folded('已封存', archived, showArchived, setShowArchived)}
         </>
       )}
 
