@@ -136,8 +136,8 @@ const maxModelCalls = 6
 // The work runs as a server-side job (see jobs.go): closing the connection only stops watching.
 // A previous answer for that (target, turn) is marked superseded, not deleted.
 //
-// Events: {"type":"snapshot",content,reasoning,tools}, then {"type":"content"|"reasoning","text":...}
-// and {"type":"tool","call":{...}}, and a final {"type":"done","message":{...}} or {"type":"error"}.
+// Events: {"type":"snapshot",content,reasoning,tools,timeline}, then {"type":"content"|"reasoning","text":...},
+// {"type":"tool","call":{...}} and {"type":"timeline","timeline":[...]}, and a final {"type":"done","message":{...}} or {"type":"error"}.
 func (s *Server) generate(w http.ResponseWriter, r *http.Request, u *User) error {
 	c, err := s.convFromPath(r, u, true)
 	if err != nil {
@@ -185,7 +185,7 @@ func (s *Server) startGeneration(ctx context.Context, u *User, c *Conversation, 
 
 	key := jobKey{conv: c.ID, target: targetID, turn: turn}
 	jobCtx, cancel := context.WithCancel(context.Background())
-	g.job = &job{cancel: cancel, subs: map[chan []byte]struct{}{}, done: make(chan struct{})}
+	g.job = &job{cancel: cancel, start: time.Now(), subs: map[chan []byte]struct{}{}, done: make(chan struct{})}
 	if !s.jobs.add(key, g.job) {
 		cancel()
 		return nil, errf(http.StatusConflict, "這個回應正在生成中")
@@ -252,7 +252,7 @@ func (g *generation) append(m map[string]any) {
 func (g *generation) run(ctx context.Context) any {
 	s := g.s
 	var (
-		start      = time.Now()
+		start      = g.job.start
 		ttft       time.Duration
 		gotFirst   bool
 		chunks     int
@@ -279,6 +279,7 @@ func (g *generation) run(ctx context.Context) any {
 			break
 		}
 		last = g.callModel(ctx, payload, onDelta)
+		g.job.setPhase("", "") // waiting for the next step is not part of the last one
 		if isSet(last.usage) {
 			usages = append(usages, last.usage)
 		}
@@ -319,7 +320,9 @@ func (g *generation) run(ctx context.Context) any {
 		g.append(am)
 		for i := range last.calls {
 			t0 := time.Now()
+			g.job.setPhase("tool", last.calls[i].id)
 			result := g.runTool(ctx, &last.calls[i])
+			g.job.setPhase("", "")
 			toolTime += time.Since(t0)
 			g.append(map[string]any{"role": "tool", "tool_call_id": last.calls[i].id, "content": result})
 		}
@@ -331,6 +334,7 @@ func (g *generation) run(ctx context.Context) any {
 	g.job.mu.Lock()
 	content, reasoning := g.job.content.String(), g.job.reasoning.String()
 	tools := append([]toolCall(nil), g.job.tools...)
+	phases := append([]phase(nil), g.job.phases...)
 	g.job.mu.Unlock()
 
 	aborted := ctx.Err() != nil
@@ -362,6 +366,9 @@ func (g *generation) run(ctx context.Context) any {
 	if len(tools) > 0 {
 		meta["tool_calls"] = tools
 		meta["tool_ms"] = toolTime.Milliseconds() // not model time; statistics subtract it
+	}
+	if len(phases) > 0 {
+		meta["timeline"] = phases
 	}
 	if aborted {
 		meta["aborted"] = true

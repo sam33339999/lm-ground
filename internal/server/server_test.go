@@ -342,3 +342,30 @@ func TestScheduleRun(t *testing.T) {
 		t.Errorf("last_error=%q calls=%d", lastError, calls.Load())
 	}
 }
+
+// An answer's timeline is the phases it went through, in order: more output of the same kind
+// extends a phase, anything else ends it, and a finished phase is never left running.
+func TestJobPhases(t *testing.T) {
+	j := &job{start: time.Now(), subs: map[chan []byte]struct{}{}}
+	j.delta("reasoning", "a")
+	j.delta("reasoning", "b")
+	j.setPhase("", "")
+	j.setPhase("", "") // nothing in progress: no change
+	j.setPhase("tool", "call_1")
+	j.setPhase("", "")
+	j.delta("content", "c")
+
+	var got []string
+	for i, p := range j.phases {
+		got = append(got, p.Kind+":"+p.ToolID)
+		if last := i == len(j.phases)-1; p.Running != last {
+			t.Errorf("phase %d (%s): running = %v", i, p.Kind, p.Running)
+		}
+		if i > 0 && p.At < j.phases[i-1].At+j.phases[i-1].Ms {
+			t.Errorf("phase %d starts before the previous one ended", i)
+		}
+	}
+	if want := "reasoning: tool:call_1 content:"; strings.Join(got, " ") != want {
+		t.Errorf("phases = %q, want %q", strings.Join(got, " "), want)
+	}
+}

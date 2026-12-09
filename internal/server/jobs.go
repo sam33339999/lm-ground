@@ -32,13 +32,25 @@ type toolCall struct {
 	Ms      int64          `json:"ms,omitempty"`
 }
 
+// phase is one stretch of producing an answer: the model thinking, the model writing, or a tool
+// running. Together, in order, they are the answer's timeline.
+type phase struct {
+	Kind    string `json:"kind"`              // reasoning | content | tool
+	ToolID  string `json:"tool_id,omitempty"` // which toolCall, for a tool phase
+	At      int64  `json:"at"`                // ms since the answer was started
+	Ms      int64  `json:"ms"`                // how long it took; 0 while running
+	Running bool   `json:"running,omitempty"`
+}
+
 type job struct {
 	cancel context.CancelFunc
+	start  time.Time
 
 	mu        sync.Mutex
 	content   strings.Builder
 	reasoning strings.Builder
 	tools     []toolCall
+	phases    []phase
 	subs      map[chan []byte]struct{}
 	final     []byte        // the last event; set once the job has finished
 	done      chan struct{} // closed once the job has finished and its answer is saved
@@ -73,7 +85,34 @@ func (j *job) delta(kind, text string) {
 	} else {
 		j.content.WriteString(text)
 	}
+	j.enterPhase(kind, "")
 	j.broadcast(encodeEvent(map[string]string{"type": kind, "text": text}))
+}
+
+// enterPhase ends the phase in progress and, unless kind is "", starts the next one. More output
+// of the kind already in progress changes nothing. The caller holds mu.
+func (j *job) enterPhase(kind, toolID string) {
+	at := time.Since(j.start).Milliseconds()
+	if n := len(j.phases); n > 0 && j.phases[n-1].Running {
+		p := &j.phases[n-1]
+		if p.Kind == kind && p.ToolID == toolID {
+			return
+		}
+		p.Running, p.Ms = false, at-p.At
+	} else if kind == "" {
+		return
+	}
+	if kind != "" {
+		j.phases = append(j.phases, phase{Kind: kind, ToolID: toolID, At: at, Running: true})
+	}
+	j.broadcast(encodeEvent(map[string]any{"type": "timeline", "timeline": j.phases}))
+}
+
+// setPhase is enterPhase for callers that do not hold mu.
+func (j *job) setPhase(kind, toolID string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.enterPhase(kind, toolID)
 }
 
 // setTool adds or updates a tool call (matched by id).
@@ -113,8 +152,12 @@ func (j *job) subscribe() (initial [][]byte, ch chan []byte) {
 	if tools == nil {
 		tools = []toolCall{}
 	}
+	phases := j.phases
+	if phases == nil {
+		phases = []phase{}
+	}
 	initial = append(initial, encodeEvent(map[string]any{
-		"type": "snapshot", "content": j.content.String(), "reasoning": j.reasoning.String(), "tools": tools,
+		"type": "snapshot", "content": j.content.String(), "reasoning": j.reasoning.String(), "tools": tools, "timeline": phases,
 	}))
 	if j.final != nil {
 		return append(initial, j.final), nil

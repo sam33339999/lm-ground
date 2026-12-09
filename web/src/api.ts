@@ -108,6 +108,18 @@ export interface ToolCall {
   ms?: number
 }
 
+/** One stretch of producing an answer: the model thinking, the model writing, or a tool running. */
+export interface Phase {
+  kind: 'reasoning' | 'content' | 'tool'
+  /** Which entry of tool_calls, for a tool phase. */
+  tool_id?: string
+  /** Milliseconds after the answer was started. */
+  at: number
+  /** How long it took; 0 while running. */
+  ms: number
+  running?: boolean
+}
+
 export interface ConvSummary {
   /** Public ULID. */
   id: string
@@ -179,6 +191,8 @@ export interface Meta {
   tool_calls?: ToolCall[]
   /** Time spent running tools; not generation time. */
   tool_ms?: number
+  /** What happened while answering, in order. Absent on answers made before this was recorded. */
+  timeline?: Phase[]
 }
 
 export interface Message {
@@ -304,9 +318,10 @@ export interface RequestLog {
 
 export type StreamEvent =
   /** Everything produced before this client started watching. Always the first event. */
-  | { type: 'snapshot'; content: string; reasoning: string; tools: ToolCall[] }
+  | { type: 'snapshot'; content: string; reasoning: string; tools: ToolCall[]; timeline: Phase[] }
   | { type: 'content' | 'reasoning'; text: string }
   | { type: 'tool'; call: ToolCall }
+  | { type: 'timeline'; timeline: Phase[] }
   /** Attach only: the answer is not being generated any more; reload the conversation to get it. */
   | { type: 'gone' }
   | { type: 'done'; message: Message }
