@@ -1102,6 +1102,7 @@ function Composer(props: {
   const [uploading, setUploading] = useState(0)
   const [sending, setSending] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const isMobile = useIsMobile()
 
   async function addFiles(files: Iterable<File>) {
     for (const file of files) {
@@ -1190,7 +1191,7 @@ function Composer(props: {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          placeholder={props.blocked || '輸入訊息，Enter 送出，Shift+Enter 換行'}
+          placeholder={props.blocked || (isMobile ? '輸入訊息' : '輸入訊息，Enter 送出，Shift+Enter 換行')}
           disabled={!!props.blocked}
           className="max-h-60 min-h-10"
           autoFocus
@@ -1223,8 +1224,10 @@ function Composer(props: {
                 size="sm"
                 aria-label="工具"
                 disabled={!!props.blocked}
+                // Tool names are user-chosen and can be long: the label shrinks so it never pushes 送出 out of the box.
+                className="min-w-0 shrink"
               >
-                <GlobeIcon /> {activeTools.length > 0 ? activeTools.map((t) => t.name).join('、') : '工具'}
+                <GlobeIcon /> <span className="truncate">{activeTools.length > 0 ? activeTools.map((t) => t.name).join('、') : '工具'}</span>
               </InputGroupButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="min-w-56">

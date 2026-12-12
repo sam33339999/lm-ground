@@ -295,7 +295,8 @@ export function App() {
         </SidebarFooter>
       </Sidebar>
 
-      <SidebarInset className="h-svh min-w-0 overflow-hidden">
+      {/* clip, not hidden: a hidden box can still be scrolled sideways by focus, which shifts the whole page on a phone. */}
+      <SidebarInset className="h-svh min-w-0 overflow-clip">
         {route.view === 'requests' && requestLog ? (
           <Requests openId={route.id} onSelect={(id) => go(id == null ? '#/requests' : `#/requests/${id}`)} />
         ) : route.view === 'prompts' ? (
